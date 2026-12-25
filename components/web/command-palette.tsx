@@ -16,11 +16,7 @@ import {
   useRef,
   useState,
 } from "react";
-import type { inferServerActionReturnData } from "zsa";
-import {
-  keywordSearchPaletteItems,
-  searchPaletteItems,
-} from "~/actions/search";
+import type { PaletteResults, SearchMode } from "~/actions/search";
 import { SearchStatusFooter } from "~/components/web/search-status-footer";
 import {
   CommandDialog,
@@ -36,8 +32,8 @@ import { Favicon } from "~/components/web/ui/favicon";
 import { useCommandPalette } from "~/contexts/command-palette-context";
 import { useDebouncedState } from "~/hooks/use-debounced-state";
 import { useRouter } from "~/i18n/navigation";
-
-type PaletteResults = inferServerActionReturnData<typeof searchPaletteItems>;
+import { fetchSearch } from "~/lib/fetch-search";
+import { MAX_SEARCH_QUERY_LENGTH } from "~/server/tools/search-params";
 
 type ProgressiveResults = PaletteResults & {
   isWaitingForSemantic: boolean;
@@ -71,8 +67,6 @@ const mergeSemanticResults = (
     ...prev,
     tools: mergedTools,
     categories: mergedCategories,
-    matches: semanticResult.matches,
-    categoryMatches: semanticResult.categoryMatches,
     searchModes: semanticResult.searchModes,
     elapsedMs: semanticResult.elapsedMs,
     semanticComplete: true,
@@ -190,71 +184,36 @@ export const CommandPalette = () => {
   // cmdk keeps a stale highlight when the highlighted item unmounts with no
   // other item left, so new results would arrive with nothing selected
   const [selected, setSelected] = useState("");
-  const searchIdRef = useRef(0);
+  const abortRef = useRef<AbortController | null>(null);
   const position = useAnchoredPosition(palette.isOpen);
 
-  const handleKeywordResults = useCallback(
-    async (
-      promise: ReturnType<typeof keywordSearchPaletteItems>,
-      searchId: number
-    ) => {
-      const [data, err] = await promise;
-      if (searchIdRef.current !== searchId) {
-        return false;
-      }
-      if (err) {
-        throw new Error(err.message);
-      }
-      setResults({
-        ...data,
-        semanticComplete: false,
-        isWaitingForSemantic: true,
-      });
-      setSelected(firstResultValue(data));
-      setIsPending(false);
-      return true;
-    },
-    []
-  );
-
-  const handleSemanticResults = useCallback(
-    async (
-      promise: ReturnType<typeof searchPaletteItems>,
-      searchId: number
-    ) => {
-      const [data, err] = await promise;
-      if (searchIdRef.current !== searchId) {
-        return;
-      }
-      if (err || !data) {
-        throw new Error(err?.message ?? "Semantic search failed");
-      }
-      setResults((prev: ProgressiveResults | null) =>
-        prev
-          ? mergeSemanticResults(prev, data)
-          : {
-              ...data,
-              semanticComplete: true,
-              isWaitingForSemantic: false,
-            }
-      );
-    },
-    []
-  );
-
   const executeProgressiveSearch = useCallback(
-    async (q: string) => {
-      const currentSearchId = ++searchIdRef.current;
+    async (q: string, signal: AbortSignal) => {
+      const load = (mode: SearchMode) =>
+        fetchSearch<PaletteResults>("/api/search/palette", { q, mode }, signal);
+
       setIsPending(true);
       setError(null);
 
-      const keywordPromise = keywordSearchPaletteItems({ q });
-      const semanticPromise = searchPaletteItems({ q, mode: "semantic" });
+      const keywordPromise = load("keyword");
+      const semanticPromise = load("semantic");
+      // Awaited below, but only once the keyword results are in
+      semanticPromise.catch(() => null);
 
       try {
-        await handleKeywordResults(keywordPromise, currentSearchId);
+        const data = await keywordPromise;
+        if (signal.aborted) {
+          return;
+        }
+        setResults({
+          ...data,
+          semanticComplete: false,
+          isWaitingForSemantic: true,
+        });
+        setSelected(firstResultValue(data));
+        setIsPending(false);
       } catch (err) {
-        if (searchIdRef.current !== currentSearchId) {
+        if (signal.aborted) {
           return;
         }
         setError(
@@ -265,19 +224,23 @@ export const CommandPalette = () => {
       }
 
       try {
-        await handleSemanticResults(semanticPromise, currentSearchId);
-      } catch {
-        if (searchIdRef.current !== currentSearchId) {
+        const data = await semanticPromise;
+        if (signal.aborted) {
           return;
         }
-        setResults((prev: ProgressiveResults | null) =>
+        setResults((prev) => (prev ? mergeSemanticResults(prev, data) : prev));
+      } catch {
+        if (signal.aborted) {
+          return;
+        }
+        setResults((prev) =>
           prev
             ? { ...prev, semanticComplete: true, isWaitingForSemantic: false }
             : prev
         );
       }
     },
-    [t, handleKeywordResults, handleSemanticResults]
+    [t]
   );
 
   const clearState = useCallback(() => {
@@ -285,7 +248,8 @@ export const CommandPalette = () => {
     setResults(null);
     setError(null);
     setSelected("");
-    searchIdRef.current++;
+    setIsPending(false);
+    abortRef.current?.abort();
   }, []);
 
   const handleClose = useCallback(() => {
@@ -340,15 +304,18 @@ export const CommandPalette = () => {
 
   useEffect(() => {
     const trimmed = query.trim();
-    if (trimmed.length > 1) {
-      executeProgressiveSearch(trimmed);
-    } else {
-      searchIdRef.current++;
+    if (trimmed.length <= 1) {
       setResults(null);
       setError(null);
       setIsPending(false);
       setSelected("");
+      return;
     }
+
+    const controller = new AbortController();
+    abortRef.current = controller;
+    executeProgressiveSearch(trimmed, controller.signal);
+    return () => controller.abort();
   }, [query, executeProgressiveSearch]);
 
   // Semantic results are merged in after the keyword ones: keep what the
@@ -366,14 +333,6 @@ export const CommandPalette = () => {
   const hasTools = !!results?.tools.length;
   const hasCategories = !!results?.categories.length;
   const hasTags = !!results?.tags.length;
-
-  const _fallbackNotice =
-    results?.requestedMode === "semantic" &&
-    ["tools", "categories"].some(
-      (key) =>
-        results?.searchModes[key as keyof PaletteResults["searchModes"]] ===
-        "keyword"
-    );
 
   const _modeSummary = useMemo(() => {
     if (!results) {
@@ -394,6 +353,7 @@ export const CommandPalette = () => {
     >
       <div className="relative">
         <CommandInput
+          maxLength={MAX_SEARCH_QUERY_LENGTH}
           onValueChange={handleInputChange}
           placeholder={t("inputPlaceholder")}
           value={input}

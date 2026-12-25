@@ -20,18 +20,19 @@ import {
   useState,
   useTransition,
 } from "react";
-import { type SearchSuggestions, suggestSearchItems } from "~/actions/search";
+import type { SearchSuggestions } from "~/actions/search";
 import { useChatContext } from "~/components/web/ai-chat/chat-context";
 import { useRole } from "~/components/web/roles/role-context";
 import { FaviconImage } from "~/components/web/ui/favicon";
 import { HOME_ELEMENT_IDS } from "~/config/home";
 import { useDebounce } from "~/hooks/use-debounce";
 import { useRouter } from "~/i18n/navigation";
+import { fetchSearch } from "~/lib/fetch-search";
 import { searchParams } from "~/server/tools/search-params";
 import { cx } from "~/utils/cva";
 import { getShownElementById } from "~/utils/helpers";
 
-/** Suggestions start from this many characters, like the server action. */
+/** Suggestions start from this many characters, like the search API. */
 const MIN_SUGGEST_LENGTH = 2;
 const SUGGEST_DEBOUNCE_MS = 150;
 /** How often the example in the placeholder changes. */
@@ -92,25 +93,24 @@ export const HeroSearch = () => {
       return;
     }
 
-    // Answers can arrive out of order; only the latest one counts
-    let isCurrent = true;
-    // zsa's types do not carry through with this zod version, hence the cast
-    const request = suggestSearchItems({ q: debounced }) as Promise<
-      [SearchSuggestions | null, unknown]
-    >;
-    request
-      .catch(() => [null, null] as const)
-      .then(([data]) => {
-        if (isCurrent) {
-          setSuggestions(data ?? EMPTY);
+    // Only the latest query counts: a new one aborts the request before it
+    const controller = new AbortController();
+    const { signal } = controller;
+    fetchSearch<SearchSuggestions>(
+      "/api/search/suggestions",
+      { q: debounced },
+      signal
+    )
+      .catch(() => EMPTY)
+      .then((data) => {
+        if (!signal.aborted) {
+          setSuggestions(data);
           setSuggestedFor(debounced);
           setActiveIndex(-1);
         }
       });
 
-    return () => {
-      isCurrent = false;
-    };
+    return () => controller.abort();
   }, [debounced]);
 
   const pick = (en: string, vi: string | null) =>
