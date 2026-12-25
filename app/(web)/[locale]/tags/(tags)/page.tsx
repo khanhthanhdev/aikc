@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-import { getTranslations } from "next-intl/server";
+import { getTranslations, setRequestLocale } from "next-intl/server";
 import type { SearchParams } from "nuqs/server";
 import { cache, Suspense } from "react";
 import { TagsListing } from "~/app/(web)/[locale]/tags/(tags)/listing";
@@ -37,6 +37,7 @@ export async function generateMetadata({
 
 export default async function Tags({ params, searchParams }: PageProps) {
   const { locale } = await params;
+  setRequestLocale(locale);
   const t = await getTranslations({ locale, namespace: "Tags" });
 
   return (

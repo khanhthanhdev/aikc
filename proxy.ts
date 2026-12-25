@@ -188,6 +188,10 @@ export default async function middleware(req: NextRequest) {
   }
   response.headers.append("Link", "</llms.txt>; rel=\"describedby\"");
   rewriteLinkHeader(response);
+  // Prerendered pages would otherwise allow a year of stale-while-revalidate:
+  // browsers and CDNs could keep showing a page after an admin changed it.
+  // Only the server's own cache hears about edits, so always ask it.
+  response.headers.set("Cache-Control", "private, no-cache");
   return response;
 }
 
