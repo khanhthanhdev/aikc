@@ -25,8 +25,13 @@ export const respondToSearch = async (
     params: URLSearchParams
   ) => Promise<[data: unknown, error: { code: string } | null]>
 ): Promise<Response> => {
-  // Browsers leave out Origin on same-origin GET requests
-  if (!isSameOrigin(req, { allowMissingOrigin: true })) {
+  // Browsers leave out Origin on same-origin GET requests, but also when
+  // another site loads this URL as an image, which would spend the visitor's
+  // quota. Sec-Fetch-Site tells the two apart.
+  if (
+    req.headers.get("sec-fetch-site") === "cross-site" ||
+    !isSameOrigin(req, { allowMissingOrigin: true })
+  ) {
     return originNotAllowedResponse();
   }
 

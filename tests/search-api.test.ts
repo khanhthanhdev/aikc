@@ -64,6 +64,18 @@ test("public search rejects queries outside its limits", async () => {
   assert.equal(toolQueries.length, 0);
 });
 
+test("public search refuses requests made by other sites", async () => {
+  const fromSite = (site: string) => {
+    const req = request("suggestions", { q: "a" });
+    req.headers.set("sec-fetch-site", site);
+    return getSuggestions(req);
+  };
+
+  assert.equal((await fromSite("cross-site")).status, 403);
+  // Past the origin check, the one-letter query is what gets refused
+  assert.equal((await fromSite("same-origin")).status, 400);
+});
+
 test("palette search only reads and returns published, public fields", async () => {
   const response = await getPalette(
     request("palette", { q: "chat", mode: "keyword" })
