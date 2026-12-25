@@ -10,12 +10,26 @@ const FUNCTION_ID = "link.checker";
 /** Broken links are checked again after this delay before the tool is hidden. */
 const RECHECK_DELAY = "10m";
 
+interface BrokenTool {
+  id: string;
+  slug: string;
+  url: string;
+}
+
 /**
  * Weekly check of every published tool's website. A link that is broken
  * (see validateLink) on two checks RECHECK_DELAY apart gets its tool
  * unpublished: hidden from the site, kept in the admin as Draft, and removed
  * from Qdrant so chat and search stop suggesting it. Re-publishing it in the
  * admin brings it back.
+ *
+ * Inngest sends the output of every finished step back on each call, and fails
+ * the run once it passes 32 MiB, so steps return only what later code reads.
+ * Give a step a new id when its output changes shape: a run in flight during a
+ * deploy would otherwise replay the old one.
+ *
+ * Inngest also stops a run at 1,000 steps. With two steps per batch that is
+ * 24,850 tools; raise BATCH_SIZE before the catalog gets there.
  */
 export const linkChecker = inngest.createFunction(
   { concurrency: { limit: 1 }, id: FUNCTION_ID },
@@ -26,18 +40,20 @@ export const linkChecker = inngest.createFunction(
     try {
       inngestLogger.functionStarted(FUNCTION_ID, "cron.link-checker", {});
 
-      const tools = await step.run("fetch-published-tools", async () => {
+      const plan = await step.run("plan-batches", async () => {
         const stepStartTime = performance.now();
-        inngestLogger.stepStarted("fetch-published-tools", FUNCTION_ID);
+        inngestLogger.stepStarted("plan-batches", FUNCTION_ID);
 
         try {
+          const startedAt = new Date();
           const result = await prisma.tool.findMany({
-            select: { id: true, isBroken: true, slug: true, websiteUrl: true },
-            where: { publishedAt: { lte: new Date() } },
+            orderBy: { id: "asc" },
+            select: { id: true },
+            where: { publishedAt: { lte: startedAt } },
           });
           const duration = performance.now() - stepStartTime;
           inngestLogger.stepCompleted(
-            "fetch-published-tools",
+            "plan-batches",
             FUNCTION_ID,
             undefined,
             duration
@@ -49,10 +65,17 @@ export const linkChecker = inngest.createFunction(
               totalTools: result.length,
             }
           );
-          return result;
+          return {
+            // The first id of each batch.
+            batchStarts: result
+              .filter((_, index) => index % BATCH_SIZE === 0)
+              .map((tool) => tool.id),
+            startedAt,
+            total: result.length,
+          };
         } catch (error) {
           inngestLogger.stepError(
-            "fetch-published-tools",
+            "plan-batches",
             FUNCTION_ID,
             undefined,
             error
@@ -61,34 +84,44 @@ export const linkChecker = inngest.createFunction(
         }
       });
 
-      // Process tools in batches to avoid overwhelming the system
-      const batches = [];
-      for (let i = 0; i < tools.length; i += BATCH_SIZE) {
-        batches.push(tools.slice(i, i + BATCH_SIZE));
-      }
+      const { batchStarts, startedAt, total } = plan;
 
       inngestLogger.info(
-        `Processing ${tools.length} tools in ${batches.length} batches`,
+        `Processing ${total} tools in ${batchStarts.length} batches`,
         {
-          batchCount: batches.length,
+          batchCount: batchStarts.length,
           batchSize: BATCH_SIZE,
           functionId: FUNCTION_ID,
-          totalTools: tools.length,
+          totalTools: total,
         }
       );
 
+      // Built outside step.run, which is skipped when Inngest replays.
       let brokenCount = 0;
       let fixedCount = 0;
-      const failedTools: { id: string; slug: string; url: string }[] = [];
-      // Built outside step.run, which is skipped when Inngest replays.
-      const suspects: { id: string; slug: string; url: string }[] = [];
+      const failedTools: BrokenTool[] = [];
 
-      for (const [index, batch] of batches.entries()) {
-        const results = await step.run(`check-batch-${index}`, async () => {
+      for (const [index, firstId] of batchStarts.entries()) {
+        // Tools published after the start wait for the next run.
+        const inBatch = {
+          id: { gte: firstId, lt: batchStarts[index + 1] },
+          publishedAt: { lte: startedAt },
+        };
+
+        const checked = await step.run(`check-links-${index}`, async () => {
           const stepStartTime = performance.now();
-          inngestLogger.stepStarted(`check-batch-${index}`, FUNCTION_ID);
+          inngestLogger.stepStarted(`check-links-${index}`, FUNCTION_ID);
 
           try {
+            const batch = await prisma.tool.findMany({
+              select: {
+                id: true,
+                isBroken: true,
+                slug: true,
+                websiteUrl: true,
+              },
+              where: inBatch,
+            });
             const checks = await Promise.all(
               batch.map(async (tool) => {
                 const result = await validateLink(tool.websiteUrl);
@@ -110,15 +143,24 @@ export const linkChecker = inngest.createFunction(
               FUNCTION_ID
             );
             inngestLogger.stepCompleted(
-              `check-batch-${index}`,
+              `check-links-${index}`,
               FUNCTION_ID,
               undefined,
               duration
             );
-            return checks;
+            const broken = checks.filter((check) => check.isNowBroken);
+            return {
+              broken: broken.map(
+                ({ id, slug, url }): BrokenTool => ({ id, slug, url })
+              ),
+              fixed: checks.filter(
+                (check) => check.wasBroken && !check.isNowBroken
+              ).length,
+              newlyBroken: broken.filter((check) => !check.wasBroken).length,
+            };
           } catch (error) {
             inngestLogger.stepError(
-              `check-batch-${index}`,
+              `check-links-${index}`,
               FUNCTION_ID,
               undefined,
               error
@@ -127,60 +169,35 @@ export const linkChecker = inngest.createFunction(
           }
         });
 
-        for (const result of results) {
-          if (result.isNowBroken) {
-            suspects.push({
-              id: result.id,
-              slug: result.slug,
-              url: result.url,
-            });
-          }
-        }
+        failedTools.push(...checked.broken);
+        fixedCount += checked.fixed;
+        brokenCount += checked.newlyBroken;
 
-        await step.run(`update-batch-${index}`, async () => {
+        await step.run(`save-links-${index}`, async () => {
           const stepStartTime = performance.now();
-          inngestLogger.stepStarted(`update-batch-${index}`, FUNCTION_ID);
+          inngestLogger.stepStarted(`save-links-${index}`, FUNCTION_ID);
 
           try {
-            const updates = results.map((result) => {
-              if (result.wasBroken && !result.isNowBroken) {
-                fixedCount++;
-              } else if (!result.wasBroken && result.isNowBroken) {
-                brokenCount++;
-                failedTools.push({
-                  id: result.id,
-                  slug: result.slug,
-                  url: result.url,
-                });
-              } else if (result.isNowBroken) {
-                failedTools.push({
-                  id: result.id,
-                  slug: result.slug,
-                  url: result.url,
-                });
-              }
-
-              return prisma.tool.update({
-                data: {
-                  isBroken: result.isNowBroken,
-                  lastCheckedAt: new Date(),
-                },
-                where: { id: result.id },
-              });
+            const brokenIds = checked.broken.map((tool) => tool.id);
+            const lastCheckedAt = new Date();
+            await prisma.tool.updateMany({
+              data: { isBroken: false, lastCheckedAt },
+              where: { ...inBatch, id: { ...inBatch.id, notIn: brokenIds } },
             });
-
-            const result = await Promise.all(updates);
+            await prisma.tool.updateMany({
+              data: { isBroken: true, lastCheckedAt },
+              where: { ...inBatch, id: { in: brokenIds } },
+            });
             const duration = performance.now() - stepStartTime;
             inngestLogger.stepCompleted(
-              `update-batch-${index}`,
+              `save-links-${index}`,
               FUNCTION_ID,
               undefined,
               duration
             );
-            return result;
           } catch (error) {
             inngestLogger.stepError(
-              `update-batch-${index}`,
+              `save-links-${index}`,
               FUNCTION_ID,
               undefined,
               error
@@ -197,13 +214,13 @@ export const linkChecker = inngest.createFunction(
         reason: string;
       }[] = [];
 
-      if (suspects.length) {
+      if (failedTools.length) {
         // A site that is down for a moment should not lose its listing.
-        await step.sleep("wait-before-recheck", RECHECK_DELAY);
+        await step.sleep("wait-before-second-check", RECHECK_DELAY);
 
-        const confirmed = await step.run("recheck-broken-links", async () => {
+        const confirmed = await step.run("recheck-dead-links", async () => {
           const checks = await Promise.all(
-            suspects.map(async (tool) => {
+            failedTools.map(async (tool) => {
               const result = await validateLink(tool.url);
               return {
                 ...tool,
@@ -217,20 +234,20 @@ export const linkChecker = inngest.createFunction(
             .map(({ isBroken: _, ...tool }) => tool);
         });
 
-        unpublished = await step.run("unpublish-broken-tools", async () => {
+        unpublished = await step.run("unpublish-dead-tools", async () => {
           const stepStartTime = performance.now();
-          inngestLogger.stepStarted("unpublish-broken-tools", FUNCTION_ID);
+          inngestLogger.stepStarted("unpublish-dead-tools", FUNCTION_ID);
 
           try {
             const now = new Date();
             const confirmedIds = new Set(confirmed.map((tool) => tool.id));
 
-            // The first failure was a blip: drop the flag set in update-batch.
+            // The first failure was a blip: drop the flag set in save-links.
             await prisma.tool.updateMany({
               data: { isBroken: false, lastCheckedAt: now },
               where: {
                 id: {
-                  in: suspects
+                  in: failedTools
                     .filter((tool) => !confirmedIds.has(tool.id))
                     .map((tool) => tool.id),
                 },
@@ -260,7 +277,7 @@ export const linkChecker = inngest.createFunction(
                   // The tool stays hidden; the vector goes on the next
                   // re-index.
                   inngestLogger.stepError(
-                    "unpublish-broken-tools",
+                    "unpublish-dead-tools",
                     FUNCTION_ID,
                     tool.slug,
                     error
@@ -277,7 +294,7 @@ export const linkChecker = inngest.createFunction(
 
             const duration = performance.now() - stepStartTime;
             inngestLogger.stepCompleted(
-              "unpublish-broken-tools",
+              "unpublish-dead-tools",
               FUNCTION_ID,
               undefined,
               duration
@@ -285,7 +302,7 @@ export const linkChecker = inngest.createFunction(
             return hidden;
           } catch (error) {
             inngestLogger.stepError(
-              "unpublish-broken-tools",
+              "unpublish-dead-tools",
               FUNCTION_ID,
               undefined,
               error
@@ -334,7 +351,7 @@ export const linkChecker = inngest.createFunction(
         failedTools,
         fixed: fixedCount,
         newlyBroken: brokenCount,
-        totalChecked: tools.length,
+        totalChecked: total,
         unpublished: unpublished.length,
       };
 
