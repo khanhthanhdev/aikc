@@ -5,6 +5,7 @@ import { isUserRole } from "~/config/roles";
 import { getSearchConfig, type SearchConfig } from "~/config/search";
 import { runWithEmbeddingCache } from "~/lib/embedding-cache";
 import { createLogger } from "~/lib/logger";
+import { planForTerm, toolTextMatch } from "~/lib/search/tool-text-match";
 import {
   normalizeSearchMode,
   type SearchMode,
@@ -267,16 +268,7 @@ const keywordSearch = async (
   }
 
   if (q) {
-    filters.push({
-      OR: [
-        { name: { contains: q, mode: "insensitive" } },
-        { nameVi: { contains: q, mode: "insensitive" } },
-        { tagline: { contains: q, mode: "insensitive" } },
-        { taglineVi: { contains: q, mode: "insensitive" } },
-        { description: { contains: q, mode: "insensitive" } },
-        { descriptionVi: { contains: q, mode: "insensitive" } },
-      ],
-    });
+    filters.push(toolTextMatch(q));
   }
 
   if (pricingWhere) {
@@ -293,20 +285,21 @@ const keywordSearch = async (
 
   const startedAt = Date.now();
 
-  const [tools, totalCount] = await prisma.$transaction([
-    prisma.tool.findMany({
-      ...args,
-      orderBy: { [sortBy]: sortOrder },
-      where: { publishedAt: { lte: new Date() }, ...whereQuery, ...where },
-      select: toolCardPayload(),
-      take,
-      skip,
-    }),
+  const findPage = prisma.tool.findMany({
+    ...args,
+    orderBy: { [sortBy]: sortOrder },
+    where: { publishedAt: { lte: new Date() }, ...whereQuery, ...where },
+    select: toolCardPayload(),
+    take,
+    skip,
+  });
+  const countAll = prisma.tool.count({
+    where: { publishedAt: { lte: new Date() }, ...whereQuery, ...where },
+  });
 
-    prisma.tool.count({
-      where: { publishedAt: { lte: new Date() }, ...whereQuery, ...where },
-    }),
-  ]);
+  const [tools, totalCount] = q
+    ? await planForTerm(findPage, countAll)
+    : await prisma.$transaction([findPage, countAll]);
 
   const metadata = defaultMetadata({
     ...metadataOverrides,
@@ -435,16 +428,7 @@ class ToolSemanticSearchStrategy
       }
 
       if (q) {
-        filters.push({
-          OR: [
-            { name: { contains: q, mode: "insensitive" } },
-            { nameVi: { contains: q, mode: "insensitive" } },
-            { tagline: { contains: q, mode: "insensitive" } },
-            { taglineVi: { contains: q, mode: "insensitive" } },
-            { description: { contains: q, mode: "insensitive" } },
-            { descriptionVi: { contains: q, mode: "insensitive" } },
-          ],
-        });
+        filters.push(toolTextMatch(q));
       }
 
       if (pricingWhere) {
@@ -459,17 +443,19 @@ class ToolSemanticSearchStrategy
         ? { AND: filters }
         : {};
 
-      const keywordTools = await prisma.tool.findMany({
-        // cacheStrategy: { ttl: 86400, tags: ["tools_list"] },
-        ...args,
-        where: {
-          publishedAt: { lte: new Date() },
-          ...whereQuery,
-          ...where,
-        },
-        select: toolCardPayload(),
-        take: perPage * 2, // Fetch more to allow merging
-      });
+      const [keywordTools] = await planForTerm(
+        prisma.tool.findMany({
+          // cacheStrategy: { ttl: 86400, tags: ["tools_list"] },
+          ...args,
+          where: {
+            publishedAt: { lte: new Date() },
+            ...whereQuery,
+            ...where,
+          },
+          select: toolCardPayload(),
+          take: perPage * 2, // Fetch more to allow merging
+        })
+      );
       keywordMs = Date.now() - keywordStart;
       return keywordTools;
     })();
@@ -925,30 +911,28 @@ export const searchAlternatives = async (
 
     const keywordFallback = async (): Promise<AlternativeSearchResult> => {
       const keywordStart = Date.now();
-      const keywordTools = await prisma.tool.findMany({
-        where: {
-          publishedAt: { lte: new Date() },
-          OR: [
-            { name: { contains: trimmedQuery, mode: "insensitive" } },
-            { description: { contains: trimmedQuery, mode: "insensitive" } },
-          ],
-        },
-        select: toolCardPayload(),
-        take: limit,
-        skip: offset,
-        orderBy: { name: "asc" },
-      });
+      const [keywordTools] = await planForTerm(
+        prisma.tool.findMany({
+          where: {
+            publishedAt: { lte: new Date() },
+            ...toolTextMatch(trimmedQuery, ["name", "description"]),
+          },
+          select: toolCardPayload(),
+          take: limit,
+          skip: offset,
+          orderBy: { name: "asc" },
+        })
+      );
       const keywordMs = Date.now() - keywordStart;
 
-      const keywordCount = await prisma.tool.count({
-        where: {
-          publishedAt: { lte: new Date() },
-          OR: [
-            { name: { contains: trimmedQuery, mode: "insensitive" } },
-            { description: { contains: trimmedQuery, mode: "insensitive" } },
-          ],
-        },
-      });
+      const [keywordCount] = await planForTerm(
+        prisma.tool.count({
+          where: {
+            publishedAt: { lte: new Date() },
+            ...toolTextMatch(trimmedQuery, ["name", "description"]),
+          },
+        })
+      );
 
       return {
         items: keywordTools,

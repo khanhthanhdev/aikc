@@ -107,7 +107,7 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
-    command: ["sh", "-ec", "bunx prisma db push --skip-generate"]
+    command: ["sh", "-ec", "bun run db:push"]
     restart: "no"
 
   # Performs `next build` against the live postgres service. Cannot run during
