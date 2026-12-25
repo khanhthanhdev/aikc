@@ -33,7 +33,7 @@ Steady-state deploy loop after cutover:
 4. The VPS pulls the latest code from GitHub.
 5. The VPS runs `docker compose up -d --build`.
 6. Docker rebuilds the app image and restarts the stack.
-7. The `migrate` service runs `prisma db push --skip-generate` before the app starts.
+7. The `migrate` service runs `bun run db:push` (schema, then the search index) before the app starts.
 
 This is the simplest setup that matches the existing `Dockerfile` and [`docker-compose.yml`](/home/thanhkt/code/stukit/docker-compose.yml).
 
@@ -227,7 +227,7 @@ What this does:
 - imports cloud PostgreSQL into it with `pg_dump` and `pg_restore`
 - verifies schema and data parity
 - reapplies the PostgREST grants
-- runs `prisma db push --skip-generate`
+- runs `bun run db:push`
 - rebuilds local Qdrant against the imported PostgreSQL data
 - starts the app, PostgREST, and Caddy services
 

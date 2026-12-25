@@ -125,7 +125,7 @@ redact_developer_data() {
 }
 
 run_prisma_sync() {
-  compose run --rm --no-deps migrate sh -ec "bunx prisma db push --skip-generate"
+  compose run --rm --no-deps migrate sh -ec "bun run db:push"
 }
 
 rebuild_local_search() {
