@@ -81,8 +81,11 @@ const RelationOptions = ({
     }
   }
   const matches = [...first, ...startsWithQuery, ...rest];
-  // Selected and exactly matching options are never cut off
-  const visibleRelations = matches.slice(0, first.length + MAX_VISIBLE_OPTIONS);
+  // Selected options that match are never cut off, wherever they rank
+  let freeSlots = MAX_VISIBLE_OPTIONS;
+  const visibleRelations = matches.filter(
+    ({ id }) => pinned.has(id) || freeSlots-- > 0
+  );
 
   return (
     <Command shouldFilter={false}>
