@@ -22,6 +22,12 @@ const toUUID = (id: string): string => {
   return `${hash.slice(0, 8)}-${hash.slice(8, 12)}-${hash.slice(12, 16)}-${hash.slice(16, 20)}-${hash.slice(20, 32)}`;
 };
 
+/** How many related tools are stored on each tool, and their minimum score */
+const PERSISTED_RELATED_TOOLS = { limit: 3, scoreThreshold: 0.0 } as const;
+
+/** Qdrant's answers for a source tool that has no point (404) or no dense vector (400) */
+const UNUSABLE_SOURCE_STATUSES = [400, 404];
+
 export interface FindRelatedToolsOptions {
   /** Filter by category slug */
   category?: string;
@@ -205,35 +211,6 @@ const buildRecommendationFilter = (options: {
 };
 
 /**
- * Gets related tools for multiple tools at once
- * Useful for batch operations like generating related tools sections
- */
-export const findRelatedToolsBatch = async (
-  toolIds: string[],
-  options: FindRelatedToolsOptions = {}
-): Promise<Map<string, RelatedToolResult[]>> => {
-  const results = new Map<string, RelatedToolResult[]>();
-
-  // Process in parallel with a reasonable concurrency limit
-  const BATCH_SIZE = 5;
-  for (let i = 0; i < toolIds.length; i += BATCH_SIZE) {
-    const batch = toolIds.slice(i, i + BATCH_SIZE);
-    const batchResults = await Promise.all(
-      batch.map(async (toolId) => {
-        const related = await findRelatedTools(toolId, options);
-        return { toolId, related };
-      })
-    );
-
-    for (const { toolId, related } of batchResults) {
-      results.set(toolId, related);
-    }
-  }
-
-  return results;
-};
-
-/**
  * Calculates and persists related tool IDs for a given tool.
  * This should be called after a tool is submitted or updated.
  */
@@ -243,8 +220,7 @@ export const updateToolRelatedTools = async (
   log.info(`Calculating and persisting related tools for: ${toolId}`);
 
   const relatedResults = await findRelatedTools(toolId, {
-    limit: 3,
-    scoreThreshold: 0.0,
+    ...PERSISTED_RELATED_TOOLS,
     publishedOnly: true,
   });
 
@@ -259,4 +235,112 @@ export const updateToolRelatedTools = async (
     relatedToolIds,
   });
   return relatedToolIds;
+};
+
+/**
+ * Finds the nearest tool IDs for many tools with one Qdrant request.
+ * Qdrant rejects the whole request when one source tool is unusable, so those
+ * tools are then left out of the result and the others are queried again.
+ */
+const queryNearestToolIds = async (
+  toolIds: string[]
+): Promise<Map<string, string[]>> => {
+  if (toolIds.length === 0) {
+    return new Map();
+  }
+
+  const { limit, scoreThreshold } = PERSISTED_RELATED_TOOLS;
+
+  try {
+    const results = await qdrantClient.queryBatch(QDRANT_HYBRID_COLLECTION, {
+      searches: toolIds.map((toolId) => ({
+        query: { recommend: { positive: [toUUID(toolId)], negative: [] } },
+        using: "dense",
+        limit: limit + 1, // One extra to exclude the source tool if it appears
+        with_payload: ["id", "slug"],
+        score_threshold: scoreThreshold,
+      })),
+    });
+
+    return new Map(
+      results.map(({ points }, index) => [
+        toolIds[index],
+        points
+          .filter(({ payload }) => payload?.slug)
+          .map(({ id, payload }) => String(payload?.id ?? id))
+          .filter((id) => id !== toolIds[index])
+          .slice(0, limit),
+      ])
+    );
+  } catch (error) {
+    const { status } = error as { status?: number };
+    if (!(status && UNUSABLE_SOURCE_STATUSES.includes(status))) {
+      throw error;
+    }
+
+    const { points } = await qdrantClient.scroll(QDRANT_HYBRID_COLLECTION, {
+      filter: {
+        must: [{ has_id: toolIds.map(toUUID) }, { has_vector: "dense" }],
+      },
+      limit: toolIds.length,
+      with_payload: false,
+    });
+    const usablePointIds = new Set(points.map(({ id }) => id));
+    const usableToolIds = toolIds.filter((id) =>
+      usablePointIds.has(toUUID(id))
+    );
+    if (usableToolIds.length === toolIds.length) {
+      throw error;
+    }
+
+    log.warn(
+      `${toolIds.length - usableToolIds.length} tools not usable in Qdrant. Skipping their related tools.`
+    );
+    return queryNearestToolIds(usableToolIds);
+  }
+};
+
+/**
+ * Batch version of `updateToolRelatedTools` for scripts: one Qdrant request, one
+ * read and one write for all given tools. Returns the persisted IDs per tool;
+ * tools that no longer exist are absent. Unlike the single-tool version, it
+ * throws when Qdrant is unavailable, leaving the stored values untouched.
+ */
+export const updateToolRelatedToolsBatch = async (
+  toolIds: string[]
+): Promise<Map<string, string[]>> => {
+  await ensureHybridCollection();
+  const nearestToolIds = await queryNearestToolIds(toolIds);
+
+  const publishedTools = await prisma.tool.findMany({
+    where: {
+      id: { in: [...new Set([...nearestToolIds.values()].flat())] },
+      publishedAt: { lte: new Date() },
+    },
+    select: { id: true },
+  });
+  const publishedIds = new Set(publishedTools.map(({ id }) => id));
+
+  const rows = toolIds.map((id) => ({
+    id,
+    related: (nearestToolIds.get(id) ?? []).filter((nearId) =>
+      publishedIds.has(nearId)
+    ),
+  }));
+
+  // Raw SQL skips Prisma's @updatedAt, so it is set here
+  const updated = await prisma.$queryRaw<{ id: string }[]>`
+    UPDATE "Tool" AS tool
+    SET "relatedTools" = data.related, "updatedAt" = now() AT TIME ZONE 'utc'
+    FROM jsonb_to_recordset(${JSON.stringify(rows)}::jsonb)
+      AS data(id text, related text[])
+    WHERE tool.id = data.id
+    RETURNING tool.id`;
+  const updatedIds = new Set(updated.map(({ id }) => id));
+
+  return new Map(
+    rows
+      .filter(({ id }) => updatedIds.has(id))
+      .map(({ id, related }) => [id, related])
+  );
 };
