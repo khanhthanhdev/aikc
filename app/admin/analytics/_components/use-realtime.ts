@@ -25,9 +25,13 @@ export const useRealtime = (initial: Realtime): Realtime => {
         return;
       }
 
+      // AbortSignal.timeout() would be shorter, but Safari 15.4 lacks it
+      const controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), REFRESH_MS);
+
       try {
         const response = await fetch("/admin/analytics/realtime", {
-          signal: AbortSignal.timeout(REFRESH_MS),
+          signal: controller.signal,
         });
 
         // Signed out or blocked: let the router follow to the login page
@@ -48,6 +52,8 @@ export const useRealtime = (initial: Realtime): Realtime => {
         }
       } catch {
         // Offline or timed out
+      } finally {
+        clearTimeout(timeout);
       }
     };
 
