@@ -83,7 +83,10 @@ export async function getToolSubmitters() {
 
   try {
     const tools = await prisma.tool.findMany({
-      where: { submitterEmail: { not: null } },
+      // Exact match only: other spellings (case, whitespace) are dropped below
+      where: {
+        submitterEmail: { not: null, notIn: [...IMPORT_SUBMITTER_EMAILS] },
+      },
       select: {
         name: true,
         slug: true,
