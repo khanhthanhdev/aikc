@@ -20,6 +20,10 @@ export const useRealtime = (initial: Realtime): Realtime => {
   const { at: renderedAt } = initial;
 
   useEffect(() => {
+    // A poll can outlast this effect: the admin left the page, or new reports
+    // arrived. Its answer must not refresh anything then.
+    let isActive = true;
+
     const poll = async () => {
       if (document.visibilityState !== "visible") {
         return;
@@ -34,6 +38,10 @@ export const useRealtime = (initial: Realtime): Realtime => {
           signal: controller.signal,
         });
 
+        if (!isActive) {
+          return;
+        }
+
         // Signed out or blocked: let the router follow to the login page
         if (response.redirected) {
           router.refresh();
@@ -44,6 +52,9 @@ export const useRealtime = (initial: Realtime): Realtime => {
         }
 
         const next: Realtime = await response.json();
+        if (!isActive) {
+          return;
+        }
         setPolled(next);
 
         // Only after a good poll, so an outage never replaces the reports
@@ -58,7 +69,10 @@ export const useRealtime = (initial: Realtime): Realtime => {
     };
 
     const timer = setInterval(poll, REFRESH_MS);
-    return () => clearInterval(timer);
+    return () => {
+      isActive = false;
+      clearInterval(timer);
+    };
   }, [router, renderedAt]);
 
   return polled.at > renderedAt ? polled : initial;
