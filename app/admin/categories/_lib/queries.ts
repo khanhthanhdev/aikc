@@ -73,10 +73,7 @@ export async function getCategorySlugs() {
 export async function getCategoryBySlug(slug: string) {
   noStore();
   try {
-    return await prisma.category.findUnique({
-      where: { slug },
-      include: { tools: true },
-    });
+    return await prisma.category.findUnique({ where: { slug } });
   } catch (_err) {
     return null;
   }
