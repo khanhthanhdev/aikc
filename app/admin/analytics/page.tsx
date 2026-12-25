@@ -6,11 +6,11 @@ import { H4 } from "~/components/common/heading";
 import { Skeleton } from "~/components/common/skeleton";
 import { toAdminDay } from "~/utils/admin-dates";
 import { DateControls } from "./_components/date-controls";
-import { RealtimeCard } from "./_components/realtime-card";
 import {
   DevicesCard,
   DimensionCard,
   KpiSection,
+  RealtimeSection,
   ToolsCard,
 } from "./_components/report-cards";
 import { resolveRange } from "./_lib/range";
@@ -69,7 +69,7 @@ export default async function AnalyticsPage({ searchParams }: PageProps) {
         </div>
 
         <Suspense fallback={<CardSkeleton className="h-96" />}>
-          <RealtimeCard />
+          <RealtimeSection />
         </Suspense>
       </div>
 

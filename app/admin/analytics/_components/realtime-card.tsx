@@ -1,24 +1,22 @@
+"use client";
+
 import {
   Card,
   CardContent,
   CardDescription,
   CardHeader,
 } from "~/components/admin/ui/card";
-import { formatCountry, formatNumber } from "../_lib/format";
-import { getRealtime } from "../_lib/queries";
-import { AutoRefresh } from "./auto-refresh";
-
-const REFRESH_SECONDS = 60;
+import { formatNumber } from "../_lib/format";
+import type { Realtime } from "../_lib/queries";
+import { useRealtime } from "./use-realtime";
 
 /** GA4's realtime card: who is on the site in the last 30 minutes. */
-export const RealtimeCard = async () => {
-  const { users, perMinute, pages, countries } = await getRealtime();
+export const RealtimeCard = ({ initial }: { initial: Realtime }) => {
+  const { users, perMinute, pages, countries } = useRealtime(initial);
   const max = Math.max(1, ...perMinute);
 
   return (
     <Card className="flex h-full flex-col">
-      <AutoRefresh seconds={REFRESH_SECONDS} />
-
       <CardHeader className="pb-3 md:pb-3">
         <CardDescription className="flex items-center gap-2 uppercase tracking-wide">
           <span className="relative flex size-2">
@@ -53,18 +51,8 @@ export const RealtimeCard = async () => {
           </div>
         </div>
 
-        <RealtimeList
-          heading="Page"
-          rows={pages.map(({ key, value }) => ({ key, label: key, value }))}
-        />
-        <RealtimeList
-          heading="Country"
-          rows={countries.map(({ key, value }) => ({
-            key: key || "unknown",
-            label: formatCountry(key || null),
-            value,
-          }))}
-        />
+        <RealtimeList heading="Page" rows={pages} />
+        <RealtimeList heading="Country" rows={countries} />
       </CardContent>
     </Card>
   );

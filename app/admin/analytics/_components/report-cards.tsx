@@ -9,12 +9,14 @@ import {
   type Dimension,
   getDimension,
   getKpis,
+  getRealtime,
   getTimeseries,
   getTopTools,
 } from "../_lib/queries";
 import type { AnalyticsRange, Period } from "../_lib/range";
 import { DonutChart } from "./donut-chart";
 import { KpiChart } from "./kpi-chart";
+import { RealtimeCard } from "./realtime-card";
 import { type ReportRow, ReportTable } from "./report-table";
 
 /** Each row's bar, relative to the biggest row in the card. */
@@ -45,6 +47,10 @@ export const KpiSection = async ({
     />
   );
 };
+
+export const RealtimeSection = async () => (
+  <RealtimeCard initial={await getRealtime()} />
+);
 
 /** More than there are countries, so the country report lists all of them. */
 const EVERY_VALUE_LIMIT = 300;
