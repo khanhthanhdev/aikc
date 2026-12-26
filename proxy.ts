@@ -190,8 +190,16 @@ export default async function middleware(req: NextRequest) {
   rewriteLinkHeader(response);
   // Prerendered pages would otherwise allow a year of stale-while-revalidate:
   // browsers and CDNs could keep showing a page after an admin changed it.
-  // Only the server's own cache hears about edits, so always ask it.
-  response.headers.set("Cache-Control", "private, no-cache");
+  // Only the server's own cache hears about edits, so always ask it. Not
+  // "no-cache": Next copies this onto the request, where that word turns off
+  // the 304 answer to a matching ETag. The login page shows the account's
+  // email, so it keeps the "no-store" of a page rendered per request.
+  if (!normalizedPathname.endsWith("/login")) {
+    response.headers.set(
+      "Cache-Control",
+      "private, max-age=0, must-revalidate"
+    );
+  }
   return response;
 }
 
