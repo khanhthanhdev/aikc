@@ -12,6 +12,8 @@ import { routing } from "./i18n/routing";
 
 const intlMiddleware = createIntlMiddleware(routing);
 
+const LOGIN_PATHS = ["/login", routing.pathnames["/login"].vi];
+
 /**
  * Rewrite the `Link` header so alternate-hreflang URLs use the canonical
  * site origin instead of the internal host (e.g. 0.0.0.0:5175).
@@ -194,7 +196,7 @@ export default async function middleware(req: NextRequest) {
   // "no-cache": Next copies this onto the request, where that word turns off
   // the 304 answer to a matching ETag. The login page shows the account's
   // email, so it keeps the "no-store" of a page rendered per request.
-  if (!normalizedPathname.endsWith("/login")) {
+  if (!LOGIN_PATHS.some((path) => normalizedPathname.endsWith(path))) {
     response.headers.set(
       "Cache-Control",
       "private, max-age=0, must-revalidate"
