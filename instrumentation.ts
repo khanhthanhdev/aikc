@@ -15,6 +15,9 @@ const warmHomePage = async (): Promise<void> => {
     });
     // The tool list streams in last, so read to the end
     await response.arrayBuffer();
+    if (!response.ok) {
+      throw new Error(`HTTP ${response.status}`);
+    }
   } catch (error) {
     console.warn(
       "[warm-up] Home page request failed:",
