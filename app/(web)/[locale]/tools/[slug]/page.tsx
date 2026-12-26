@@ -2,7 +2,7 @@ import { DollarSignIcon, HashIcon, SparkleIcon, TagIcon } from "lucide-react";
 import type { Metadata } from "next";
 import { cacheLife, cacheTag } from "next/cache";
 import { notFound } from "next/navigation";
-import { getTranslations } from "next-intl/server";
+import { getTranslations, setRequestLocale } from "next-intl/server";
 import { Suspense } from "react";
 import { z } from "zod";
 import { RelatedTools } from "~/app/(web)/[locale]/tools/[slug]/related-tools";
@@ -129,6 +129,7 @@ export const generateMetadata = async ({
 // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: page composition intentionally combines localized metadata, SEO, and conditional sections in one route entrypoint
 export default async function ToolPage({ params }: PageProps) {
   const { slug, locale } = await params;
+  setRequestLocale(locale);
   if (!isValidSlug(slug)) {
     notFound();
   }

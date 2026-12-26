@@ -1,7 +1,11 @@
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { NextIntlClientProvider } from "next-intl";
-import { getMessages, getTranslations } from "next-intl/server";
+import {
+  getMessages,
+  getTranslations,
+  setRequestLocale,
+} from "next-intl/server";
 import type { PropsWithChildren } from "react";
 import { JsonLd } from "~/components/common/json-ld";
 import { AdBanner } from "~/components/web/ads/ad-banner";
@@ -71,6 +75,10 @@ export default async function LocaleLayout({
   if (!routing.locales.includes(locale as (typeof routing.locales)[number])) {
     notFound();
   }
+
+  // Lets next-intl read the locale without headers(), which would make every
+  // page below render on each request. Pages need their own call as well.
+  setRequestLocale(locale);
 
   const messages = await getMessages({ locale });
 

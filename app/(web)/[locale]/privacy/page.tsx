@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-import { getTranslations } from "next-intl/server";
+import { getTranslations, setRequestLocale } from "next-intl/server";
 import { TrustPage } from "~/components/web/trust-page";
 import { parseMetadata } from "~/utils/metadata";
 import { buildAlternates, buildLocalizedUrl } from "~/utils/seo";
@@ -23,6 +23,7 @@ export async function generateMetadata({
 
 export default async function PrivacyPage({ params }: PageProps) {
   const { locale } = await params;
+  setRequestLocale(locale);
   const t = await getTranslations({ locale, namespace: "Privacy" });
 
   return <TrustPage locale={locale} page="privacy" title={t("title")} />;

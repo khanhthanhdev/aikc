@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import { cacheLife, cacheTag } from "next/cache";
 import { notFound } from "next/navigation";
-import { getTranslations } from "next-intl/server";
+import { getTranslations, setRequestLocale } from "next-intl/server";
 import type { SearchParams } from "nuqs/server";
 import { cache, Suspense } from "react";
 import { ToolsListing } from "~/app/(web)/[locale]/(home)/tools-listing";
@@ -87,6 +87,7 @@ export const generateMetadata = async ({
 
 export default async function TagPage({ params, searchParams }: PageProps) {
   const { slug, locale } = await params;
+  setRequestLocale(locale);
   if (!isValidSlug(slug)) {
     notFound();
   }

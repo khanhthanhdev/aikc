@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-import { getTranslations } from "next-intl/server";
+import { getTranslations, setRequestLocale } from "next-intl/server";
 import { cache } from "react";
 import { Prose } from "~/components/common/prose";
 import { Intro, IntroTitle } from "~/components/web/ui/intro";
@@ -46,6 +46,7 @@ const getAboutContent = async (locale: string) => {
 
 export default async function AboutPage({ params }: PageProps) {
   const { locale } = await params;
+  setRequestLocale(locale);
   const t = await getTranslations({ locale, namespace: "About" });
   const AboutContent = await getAboutContent(locale);
 

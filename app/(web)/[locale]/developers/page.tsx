@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-import { getTranslations } from "next-intl/server";
+import { getTranslations, setRequestLocale } from "next-intl/server";
 import { RagSandbox } from "~/app/(web)/[locale]/developers/rag-sandbox";
 import { Prose } from "~/components/common/prose";
 import { Intro, IntroDescription, IntroTitle } from "~/components/web/ui/intro";
@@ -29,6 +29,7 @@ export default async function DeveloperResourcesPage({
   params,
 }: PageProps) {
   const { locale } = await params;
+  setRequestLocale(locale);
   const t = await getTranslations({ locale, namespace: "Developer" });
 
   return (
