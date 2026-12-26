@@ -28,8 +28,8 @@ interface BrokenTool {
  * Give a step a new id when its output changes shape: a run in flight during a
  * deploy would otherwise replay the old one.
  *
- * Inngest also stops a run at 1,000 steps. With two steps per batch that is
- * 24,850 tools; raise BATCH_SIZE before the catalog gets there.
+ * Inngest also stops a run at 1,000 steps. With one step per batch that is
+ * about 49,700 tools; raise BATCH_SIZE before the catalog gets there.
  */
 export const linkChecker = inngest.createFunction(
   { concurrency: { limit: 1 }, id: FUNCTION_ID },
@@ -134,6 +134,21 @@ export const linkChecker = inngest.createFunction(
                 };
               })
             );
+            const broken = checks.filter((check) => check.isNowBroken);
+            const healthy = checks.filter((check) => !check.isNowBroken);
+
+            // Saved by id: a tool can enter the batch's range during the checks.
+            const lastCheckedAt = new Date();
+            await prisma.$transaction([
+              prisma.tool.updateMany({
+                data: { isBroken: false, lastCheckedAt },
+                where: { ...inBatch, id: { in: healthy.map(({ id }) => id) } },
+              }),
+              prisma.tool.updateMany({
+                data: { isBroken: true, lastCheckedAt },
+                where: { ...inBatch, id: { in: broken.map(({ id }) => id) } },
+              }),
+            ]);
 
             const duration = performance.now() - stepStartTime;
             inngestLogger.batchProcessed(
@@ -148,14 +163,11 @@ export const linkChecker = inngest.createFunction(
               undefined,
               duration
             );
-            const broken = checks.filter((check) => check.isNowBroken);
             return {
               broken: broken.map(
                 ({ id, slug, url }): BrokenTool => ({ id, slug, url })
               ),
-              fixed: checks.filter(
-                (check) => check.wasBroken && !check.isNowBroken
-              ).length,
+              fixed: healthy.filter((check) => check.wasBroken).length,
               newlyBroken: broken.filter((check) => !check.wasBroken).length,
             };
           } catch (error) {
@@ -172,39 +184,6 @@ export const linkChecker = inngest.createFunction(
         failedTools.push(...checked.broken);
         fixedCount += checked.fixed;
         brokenCount += checked.newlyBroken;
-
-        await step.run(`save-links-${index}`, async () => {
-          const stepStartTime = performance.now();
-          inngestLogger.stepStarted(`save-links-${index}`, FUNCTION_ID);
-
-          try {
-            const brokenIds = checked.broken.map((tool) => tool.id);
-            const lastCheckedAt = new Date();
-            await prisma.tool.updateMany({
-              data: { isBroken: false, lastCheckedAt },
-              where: { ...inBatch, id: { ...inBatch.id, notIn: brokenIds } },
-            });
-            await prisma.tool.updateMany({
-              data: { isBroken: true, lastCheckedAt },
-              where: { ...inBatch, id: { in: brokenIds } },
-            });
-            const duration = performance.now() - stepStartTime;
-            inngestLogger.stepCompleted(
-              `save-links-${index}`,
-              FUNCTION_ID,
-              undefined,
-              duration
-            );
-          } catch (error) {
-            inngestLogger.stepError(
-              `save-links-${index}`,
-              FUNCTION_ID,
-              undefined,
-              error
-            );
-            throw error;
-          }
-        });
       }
 
       let unpublished: {
@@ -242,7 +221,7 @@ export const linkChecker = inngest.createFunction(
             const now = new Date();
             const confirmedIds = new Set(confirmed.map((tool) => tool.id));
 
-            // The first failure was a blip: drop the flag set in save-links.
+            // The first failure was a blip: drop the flag set in check-links.
             await prisma.tool.updateMany({
               data: { isBroken: false, lastCheckedAt: now },
               where: {
