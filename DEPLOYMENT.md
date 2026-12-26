@@ -74,13 +74,12 @@ try {
 
 **Problem:** `DYNAMIC_SERVER_USAGE` errors from `Math.random()` and `new Date()` in server components.
 
-**Fix:** Add `export const dynamic = "force-dynamic"`:
+**Fix:** Call `await connection()` from `next/server` before the value is read, in a component inside `<Suspense>`. Do not add `export const dynamic`: Next 16.3 fails the build on it when `cacheComponents` is on.
 
 **Files:** 
-- `app/(web)/[locale]/tools/[slug]/page.tsx`
-- `app/(web)/[locale]/tools/[slug]/related-tools.tsx`
-- `app/(web)/[locale]/categories/[slug]/page.tsx`
-- `app/(web)/[locale]/tags/[slug]/page.tsx`
+- `app/sitemap.ts` (a route, so it needs no `<Suspense>`)
+- `app/admin/layout.tsx`
+- `app/(web)/[locale]/login/page.tsx`
 - `app/(web)/[locale]/submit/[slug]/page.tsx`
 
 ---
