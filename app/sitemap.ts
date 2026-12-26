@@ -1,5 +1,6 @@
 import type { MetadataRoute } from "next";
 import { cacheLife, cacheTag } from "next/cache";
+import { connection } from "next/server";
 import { routing } from "~/i18n/routing";
 import { findCategorySlugs } from "~/server/categories/queries";
 import { findTagSlugs } from "~/server/tags/queries";
@@ -9,8 +10,6 @@ import {
   getStaticSitemapEntries,
 } from "~/lib/sitemap";
 import { buildLocalizedUrl } from "~/utils/seo";
-
-export const dynamic = "force-dynamic";
 
 const getSitemapData = async () => {
   "use cache";
@@ -26,6 +25,9 @@ const getSitemapData = async () => {
 };
 
 export default async function Sitemap(): Promise<MetadataRoute.Sitemap> {
+  // Rendered per request, never frozen at build time
+  await connection();
+
   const [tools, categories, tags] = await getSitemapData();
   const entries = getStaticSitemapEntries();
 
