@@ -305,31 +305,6 @@ export const linkChecker = inngest.createFunction(
         }
       }
 
-      await step.run("disconnect-from-db", async () => {
-        const stepStartTime = performance.now();
-        inngestLogger.stepStarted("disconnect-from-db", FUNCTION_ID);
-
-        try {
-          const result = await prisma.$disconnect();
-          const duration = performance.now() - stepStartTime;
-          inngestLogger.stepCompleted(
-            "disconnect-from-db",
-            FUNCTION_ID,
-            undefined,
-            duration
-          );
-          return result;
-        } catch (error) {
-          inngestLogger.stepError(
-            "disconnect-from-db",
-            FUNCTION_ID,
-            undefined,
-            error
-          );
-          throw error;
-        }
-      });
-
       const summary = {
         failedTools,
         fixed: fixedCount,
