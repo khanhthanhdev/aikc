@@ -237,7 +237,7 @@ test("sitemap lists public trust pages with last-modified dates", async () => {
   assert.ok(urls.some((url) => url.endsWith("/en/contact")));
   assert.ok(urls.some((url) => url.endsWith("/en/privacy")));
   assert.ok(entries.every((entry) => entry.lastModified instanceof Date));
-  assert.match(sitemapRoute, /dynamic = "force-dynamic"/);
+  assert.match(sitemapRoute, /await connection\(\)/);
 });
 
 test("trust anchor copy is substantial in every supported language", () => {
