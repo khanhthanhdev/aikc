@@ -3,6 +3,7 @@ import "server-only";
 import { Prisma } from "@prisma/client";
 import { unstable_noStore as noStore } from "next/cache";
 import { prisma } from "~/services/prisma";
+import { formatCountry } from "./format";
 import type { Period } from "./range";
 
 /**
@@ -175,6 +176,8 @@ export async function getTimeseries(
 }
 
 export type Realtime = {
+  /** When these were read, in server time; 0 when the query failed. */
+  at: number;
   users: number;
   /** Views per minute, oldest first; the last entry is the current minute. */
   perMinute: number[];
@@ -221,13 +224,19 @@ export async function getRealtime(): Promise<Realtime> {
     }
 
     return {
+      at: now,
       users: new Set(rows.map(({ visitorId }) => visitorId)).size,
       perMinute,
       pages: countBy(rows, ({ path }) => path),
-      countries: countBy(rows, ({ country }) => country),
+      // Named here, as the browser's list of region names can differ
+      countries: countBy(rows, ({ country }) => country).map((row) => ({
+        ...row,
+        label: formatCountry(row.key || null),
+      })),
     };
   } catch {
     return {
+      at: 0,
       users: 0,
       perMinute: Array.from({ length: REALTIME_MINUTES }, () => 0),
       pages: [],
