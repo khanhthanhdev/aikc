@@ -348,32 +348,6 @@ export const toolScheduled = inngest.createFunction(
         revalidatePublicToolCaches("tools");
       });
 
-      // Disconnect from DB
-      await step.run("disconnect-from-db", async () => {
-        const stepStartTime = performance.now();
-        inngestLogger.stepStarted("disconnect-from-db", FUNCTION_ID, toolSlug);
-
-        try {
-          const result = await prisma.$disconnect();
-          const duration = performance.now() - stepStartTime;
-          inngestLogger.stepCompleted(
-            "disconnect-from-db",
-            FUNCTION_ID,
-            toolSlug,
-            duration
-          );
-          return result;
-        } catch (error) {
-          inngestLogger.stepError(
-            "disconnect-from-db",
-            FUNCTION_ID,
-            toolSlug,
-            error
-          );
-          throw error;
-        }
-      });
-
       // Send email
       // DISABLED: Email sending temporarily disabled
       // await step.run("send-email", async () => {
