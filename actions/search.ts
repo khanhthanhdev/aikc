@@ -727,7 +727,11 @@ const searchPalette = async (
     await performSearch(q, mode, paletteSearchRunner)
   );
 
-  if (isCacheable) {
+  // Keyword results here mean Qdrant did not answer; the cache keeps a week
+  const { categories, tools } = results.searchModes;
+  const isComplete = tools === "semantic" && categories === "semantic";
+
+  if (isCacheable && isComplete) {
     // Cache the results asynchronously
     storeCachedSearch({
       question: q,

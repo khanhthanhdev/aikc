@@ -58,6 +58,10 @@ export const ensureToolsCollection = async () => {
         }
       }
     })();
+    // A failed check must not be remembered, or Qdrant stays unused until restart
+    ensureToolsCollectionPromise.catch(() => {
+      ensureToolsCollectionPromise = null;
+    });
   }
 
   return ensureToolsCollectionPromise;
@@ -126,6 +130,10 @@ export const ensureSemanticCacheCollection = async () => {
           console.warn("Could not create semantic cache role index:", error);
         });
     })();
+    // A failed check must not be remembered, or Qdrant stays unused until restart
+    ensureSemanticCacheCollectionPromise.catch(() => {
+      ensureSemanticCacheCollectionPromise = null;
+    });
   }
 
   return ensureSemanticCacheCollectionPromise;
@@ -193,6 +201,10 @@ export const ensureHybridCollection = async () => {
         }
       }
     })();
+    // A failed check must not be remembered, or Qdrant stays unused until restart
+    ensureHybridCollectionPromise.catch(() => {
+      ensureHybridCollectionPromise = null;
+    });
   }
 
   return ensureHybridCollectionPromise;
@@ -285,6 +297,10 @@ export const ensureAlternativesCollection = async () => {
         }
       }
     })();
+    // A failed check must not be remembered, or Qdrant stays unused until restart
+    ensureAlternativesCollectionPromise.catch(() => {
+      ensureAlternativesCollectionPromise = null;
+    });
   }
 
   return ensureAlternativesCollectionPromise;
@@ -377,6 +393,10 @@ export const ensureCategoriesCollection = async () => {
         }
       }
     })();
+    // A failed check must not be remembered, or Qdrant stays unused until restart
+    ensureCategoriesCollectionPromise.catch(() => {
+      ensureCategoriesCollectionPromise = null;
+    });
   }
 
   return ensureCategoriesCollectionPromise;
@@ -439,6 +459,10 @@ export const ensureSearchCacheCollection = async () => {
         }
       }
     })();
+    // A failed check must not be remembered, or Qdrant stays unused until restart
+    ensureSearchCacheCollectionPromise.catch(() => {
+      ensureSearchCacheCollectionPromise = null;
+    });
   }
 
   return ensureSearchCacheCollectionPromise;

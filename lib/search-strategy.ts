@@ -188,11 +188,12 @@ export class SearchOrchestrator<TItem, TMatch, TContext> {
       this.options.strategies.find((candidate) => candidate.canHandle(mode)) ||
       this.options.fallbackStrategy;
 
-    const breaker = this.options.circuitBreaker;
-    const canAttemptSemantic =
-      strategy !== this.options.fallbackStrategy
-        ? (breaker?.canAttempt() ?? true)
-        : true;
+    // The fallback strategy does not use Qdrant, so it says nothing about its health
+    const breaker =
+      strategy === this.options.fallbackStrategy
+        ? undefined
+        : this.options.circuitBreaker;
+    const canAttemptSemantic = breaker?.canAttempt() ?? true;
 
     if (!canAttemptSemantic) {
       this.log.warn("Circuit breaker open; skipping primary strategy", {
@@ -214,11 +215,18 @@ export class SearchOrchestrator<TItem, TMatch, TContext> {
     try {
       const result = await strategy.execute(query, { mode, context, metadata });
 
+      // A strategy can survive a Qdrant error by returning only keyword matches.
+      // Finding nothing without an error is a valid answer, not a failure.
+      if (result.metadata.errors?.length) {
+        breaker?.recordFailure();
+      } else {
+        breaker?.recordSuccess();
+      }
+
       if (strategy !== this.options.fallbackStrategy && !result.items.length) {
         this.log.info("Primary strategy returned no results; falling back", {
           mode,
         });
-        breaker?.recordFailure();
         return this.runFallback(query, {
           mode,
           context,
@@ -229,10 +237,12 @@ export class SearchOrchestrator<TItem, TMatch, TContext> {
         });
       }
 
-      breaker?.recordSuccess();
       return {
         ...result,
-        metadata: this.appendCircuitState(result.metadata, breaker),
+        metadata: this.appendCircuitState(
+          result.metadata,
+          this.options.circuitBreaker
+        ),
       };
     } catch (error) {
       this.log.error("Primary search strategy failed", {
