@@ -2,7 +2,7 @@
 
 import { getCurrentPage, getPageLink } from "@curiousleaf/utils";
 import { ChevronLeftIcon, ChevronRightIcon } from "lucide-react";
-import { useSearchParams } from "next/navigation";
+import { useParams, useSearchParams } from "next/navigation";
 import { useTranslations } from "next-intl";
 import {
   type HTMLAttributes,
@@ -34,7 +34,9 @@ const PaginationInner = ({
   ...props
 }: PaginationProps) => {
   const t = useTranslations("Pagination");
-  const pathname = usePathname();
+  const { slug } = useParams<{ slug?: string }>();
+  // next-intl returns the route template, such as "/categories/[slug]"
+  const pathname = usePathname().replace("[slug]", () => slug ?? "");
   const searchParams = useSearchParams();
   const params = new URLSearchParams(searchParams);
   const currentPage = useMemo(
