@@ -63,8 +63,7 @@ const MAX_MESSAGE_TEXT_LENGTH = 8000;
 
 const SUGGESTIONS_MARKER = "---SUGGESTIONS---";
 
-// Part of the text the cache embeds, so changing it does not retire old
-// entries (they still match at ~0.99); bump CHAT_CACHE_VERSION for that
+// Part of the cached question, so changing it retires every older entry
 const CACHE_KEY_PREFIX = "chat-v2";
 
 const VIDEO_TOOL_NAME = "searchYoutubeVideos";
@@ -499,13 +498,14 @@ export async function POST(req: Request) {
     const query = getLastUserMessageText(messages);
     // Only an opening question is answered from (and saved to) the cache:
     // follow-ups depend on the earlier turns. Answers are tailored to the
-    // role, so each role gets its own entry.
+    // role and written in the page's language, so each gets its own entry.
     const cacheKey =
       query && isCacheableConversation(messages)
         ? [
             CACHE_KEY_PREFIX,
             googleFlashModelId,
             toolSlug ?? "global",
+            locale,
             role,
             query,
           ]
