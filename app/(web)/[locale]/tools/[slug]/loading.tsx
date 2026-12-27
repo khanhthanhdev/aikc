@@ -3,7 +3,6 @@ import { RelatedToolsSkeleton } from "~/app/(web)/[locale]/tools/[slug]/related-
 import { Skeleton } from "~/components/common/skeleton";
 import { Stack } from "~/components/common/stack";
 import { Button } from "~/components/web/ui/button";
-import { Gallery } from "~/components/web/ui/gallery";
 import { Tag } from "~/components/web/ui/tag";
 import { Wrapper } from "~/components/web/ui/wrapper";
 
@@ -41,7 +40,9 @@ export default function Loading() {
           </Stack>
         </div>
 
-        <Gallery images={[""]} />
+        {/* Not <Gallery>: it reads the pathname, which the prerendered shell
+            lacks, so its markup could arrive after the page replaced this */}
+        <div className="aspect-video rounded border border-foreground/10 bg-foreground/10 md:rounded-lg" />
 
         <div className="space-y-2">
           {lineWidths.map((width, i) => (
