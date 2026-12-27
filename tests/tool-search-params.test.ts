@@ -13,7 +13,7 @@ test("public tool search bounds pagination inputs on both sides", () => {
     searchParamsCache.parse({ page: "-8", perPage: "9999" }),
     {
       category: "",
-      collection: [],
+      role: "",
       mode: "semantic",
       page: 1,
       perPage: MAX_SEARCH_RESULTS_PER_PAGE,
