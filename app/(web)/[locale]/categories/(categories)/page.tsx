@@ -27,6 +27,7 @@ export async function generateMetadata({
   const metadata = await getMetadata(locale);
 
   return parseMetadata({
+    hasPreviewImage: true,
     alternates: buildAlternates(locale, "/categories"),
     openGraph: { url: buildLocalizedUrl(locale, "/categories") },
     ...metadata,

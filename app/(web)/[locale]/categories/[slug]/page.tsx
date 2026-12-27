@@ -102,12 +102,13 @@ export const generateMetadata = async ({
     notFound();
   }
 
-  return parseMetadata(
-    await getMetadata(category, locale, {
+  return parseMetadata({
+    hasPreviewImage: true,
+    ...(await getMetadata(category, locale, {
       alternates: buildAlternates(locale, url),
       openGraph: { url: buildLocalizedUrl(locale, url) },
-    })
-  );
+    })),
+  });
 };
 
 export default async function CategoryPage({

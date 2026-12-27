@@ -5,6 +5,8 @@ import { config } from "~/config";
 export type ParseMetadataInput = Omit<Metadata, "keywords"> & {
   keywords?: string[] | string | null;
   noindex?: boolean;
+  /** The page has an opengraph-image file; Next ignores it when an image is set here. */
+  hasPreviewImage?: boolean;
 };
 
 export const parseMetadata = ({
@@ -12,16 +14,22 @@ export const parseMetadata = ({
   description = config.site.description,
   keywords = config.site.keywords,
   noindex = false,
+  hasPreviewImage = false,
   ...metadata
 }: ParseMetadataInput): Metadata => {
   const title = metaTitle;
-  const ogImages = metadata.openGraph?.images ?? [
-    {
-      url: `${config.site.url}/opengraph.png`,
-      width: 1200,
-      height: 630,
-    },
-  ];
+  const defaultImages = hasPreviewImage
+    ? undefined
+    : [
+        {
+          url: `${config.site.url}/opengraph.png`,
+          width: 1200,
+          height: 630,
+        },
+      ];
+  const ogImages = metadata.openGraph?.images ?? defaultImages;
+  // Even `images: undefined` would make Next ignore the opengraph-image file
+  const images = ogImages ? { images: ogImages } : {};
 
   const customMetadata: Metadata = {
     title,
@@ -31,13 +39,13 @@ export const parseMetadata = ({
       siteName: config.site.name,
       locale: "en_US",
       type: "website",
-      images: ogImages,
+      ...images,
     },
     twitter: {
       card: "summary_large_image",
       title: title || undefined,
       description: description || undefined,
-      images: ogImages,
+      ...images,
     },
     alternates: {},
     robots: {

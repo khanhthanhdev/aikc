@@ -213,9 +213,9 @@ export const config = {
      * 2. /_next/ (Next.js internals)
      * 3. /_proxy/ (proxies for third-party services)
      * 4. /_static/ (static files inside /public folder)
-     * 5. Metadata files: favicon.ico, sitemap.xml, robots.txt, manifest.webmanifest, .well-known
+     * 5. Metadata files: favicon.ico, sitemap.xml, robots.txt, manifest.webmanifest, .well-known, opengraph.png
      * biome-ignore format: complex regex pattern for Next.js middleware matcher
      */
-    "/((?!api/|_next/|_proxy/|_static/|icons/|icon-192\\.png|icon-512\\.png|favicon.ico|manifest.json|openapi.json|llms(?:-full)?\\.txt|sitemap(?:-\\d+)?.xml|robots.txt|manifest.webmanifest|.well-known).*)",
+    "/((?!api/|_next/|_proxy/|_static/|icons/|icon-192\\.png|icon-512\\.png|favicon.ico|manifest.json|openapi.json|opengraph.png|llms(?:-full)?\\.txt|sitemap(?:-\\d+)?.xml|robots.txt|manifest.webmanifest|.well-known).*)",
   ],
 };
