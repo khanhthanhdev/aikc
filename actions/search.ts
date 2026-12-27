@@ -7,6 +7,11 @@ import { getSearchConfig } from "~/config/search";
 import { isDev } from "~/env";
 import { runWithEmbeddingCache } from "~/lib/embedding-cache";
 import { authedProcedure } from "~/lib/safe-actions";
+import {
+  planForTerm,
+  toolTextMatch,
+  toolTextMatchForTop,
+} from "~/lib/search/tool-text-match";
 import { CircuitBreaker } from "~/lib/search-strategy";
 import { findCachedSearch, storeCachedSearch } from "~/lib/semantic-cache";
 import {
@@ -248,7 +253,7 @@ export type ProgressiveSearchMessage =
 
 type FindTools<Tool> = (
   args: Pick<Prisma.ToolFindManyArgs, "orderBy" | "take" | "where">
-) => Promise<Tool[]>;
+) => Prisma.PrismaPromise<Tool[]>;
 
 interface EntitySearchOptions<Tool, RankedTool extends Tool & SearchableTool> {
   circuitBreaker: CircuitBreaker;
@@ -289,21 +294,16 @@ const createSearchRunner = <Tool, RankedTool extends Tool & SearchableTool>({
     const publishedWhere = publishedFilter();
 
     if (mode === "keyword" || !trimmedQuery) {
-      const tools = await findTools({
-        where: {
-          ...publishedWhere,
-          OR: [
-            { name: { contains: trimmedQuery, mode: "insensitive" } },
-            { nameVi: { contains: trimmedQuery, mode: "insensitive" } },
-            { tagline: { contains: trimmedQuery, mode: "insensitive" } },
-            { taglineVi: { contains: trimmedQuery, mode: "insensitive" } },
-            { description: { contains: trimmedQuery, mode: "insensitive" } },
-            { descriptionVi: { contains: trimmedQuery, mode: "insensitive" } },
-          ],
-        },
-        orderBy: { name: "asc" },
-        take: searchLimit,
-      });
+      const [tools] = await planForTerm(
+        findTools({
+          where: {
+            ...publishedWhere,
+            ...toolTextMatchForTop(trimmedQuery),
+          },
+          orderBy: { name: "asc" },
+          take: searchLimit,
+        })
+      );
       return { tools, matches: [], usedMode: "keyword" };
     }
 
@@ -339,23 +339,18 @@ const createSearchRunner = <Tool, RankedTool extends Tool & SearchableTool>({
       }
     })();
 
-    const keywordPromise = findToolsToRank({
-      where: {
-        ...publishedWhere,
-        OR: [
-          { name: { contains: trimmedQuery, mode: "insensitive" } },
-          { nameVi: { contains: trimmedQuery, mode: "insensitive" } },
-          { tagline: { contains: trimmedQuery, mode: "insensitive" } },
-          { taglineVi: { contains: trimmedQuery, mode: "insensitive" } },
-          { description: { contains: trimmedQuery, mode: "insensitive" } },
-          { descriptionVi: { contains: trimmedQuery, mode: "insensitive" } },
-        ],
-      },
-      orderBy: { name: "asc" },
-      take: searchLimit * 2, // Fetch more for merging
-    });
+    const keywordPromise = planForTerm(
+      findToolsToRank({
+        where: {
+          ...publishedWhere,
+          ...toolTextMatchForTop(trimmedQuery),
+        },
+        orderBy: { name: "asc" },
+        take: searchLimit * 2, // Fetch more for merging
+      })
+    );
 
-    const [qdrantMatches, keywordTools] = await Promise.all([
+    const [qdrantMatches, [keywordTools]] = await Promise.all([
       qdrantPromise,
       keywordPromise,
     ]);
@@ -1014,28 +1009,25 @@ export const suggestSearchItems = createServerAction()
   .handler(async ({ input: { q } }): Promise<SearchSuggestions> => {
     const match = { contains: q, mode: "insensitive" } as const;
 
-    const [tools, categories] = await Promise.all([
-      prisma.tool.findMany({
-        where: {
-          publishedAt: { lte: new Date() },
-          OR: [
-            { name: match },
-            { nameVi: match },
-            { tagline: match },
-            { taglineVi: match },
-          ],
-        },
-        select: {
-          slug: true,
-          name: true,
-          nameVi: true,
-          tagline: true,
-          taglineVi: true,
-          faviconUrl: true,
-        },
-        orderBy: { name: "asc" },
-        take: SUGGEST_CANDIDATES,
-      }),
+    const [[tools], categories] = await Promise.all([
+      planForTerm(
+        prisma.tool.findMany({
+          where: {
+            publishedAt: { lte: new Date() },
+            ...toolTextMatch(q, ["name", "nameVi", "tagline", "taglineVi"]),
+          },
+          select: {
+            slug: true,
+            name: true,
+            nameVi: true,
+            tagline: true,
+            taglineVi: true,
+            faviconUrl: true,
+          },
+          orderBy: { name: "asc" },
+          take: SUGGEST_CANDIDATES,
+        })
+      ),
       prisma.category.findMany({
         where: {
           OR: [

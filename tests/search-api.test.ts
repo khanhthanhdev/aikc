@@ -21,6 +21,8 @@ mock.module("~/lib/semantic-cache", () => ({
 }));
 mock.module("~/services/prisma", () => ({
   prisma: {
+    $executeRaw: () => Promise.resolve(0),
+    $transaction: (queries: Promise<unknown>[]) => Promise.all(queries),
     tool: {
       findMany: (args: FindToolsArgs) => {
         toolQueries.push(args);
