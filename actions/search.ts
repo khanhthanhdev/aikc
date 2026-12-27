@@ -1,5 +1,6 @@
 "use server";
 
+import type { Category, Prisma, Tag } from "@prisma/client";
 import { z } from "zod";
 import { createServerAction } from "zsa";
 import { getSearchConfig } from "~/config/search";
@@ -15,15 +16,49 @@ import {
   type ToolVectorMatch,
 } from "~/lib/vector-store";
 import { type ToolMany, toolManyPayload } from "~/server/tools/payloads";
+import { MAX_SEARCH_QUERY_LENGTH } from "~/server/tools/search-params";
 import { prisma } from "~/services/prisma";
 
 export type SearchMode = "keyword" | "semantic";
 
 const SEARCH_LIMIT = 5;
 
+/** What the command palette shows of a tool. */
+const paletteToolSelect = {
+  id: true,
+  slug: true,
+  name: true,
+  nameVi: true,
+  tagline: true,
+  taglineVi: true,
+  websiteUrl: true,
+  faviconUrl: true,
+} satisfies Prisma.ToolSelect;
+
+/** Ranking also reads the long texts and the categories. */
+const rankedPaletteToolSelect = {
+  ...paletteToolSelect,
+  description: true,
+  descriptionVi: true,
+  summary: true,
+  summaryVi: true,
+  content: true,
+  contentVi: true,
+  categories: {
+    select: {
+      slug: true,
+      name: true,
+      nameVi: true,
+      label: true,
+      labelVi: true,
+    },
+  },
+} satisfies Prisma.ToolSelect;
+
+type PaletteTool = Prisma.ToolGetPayload<{ select: typeof paletteToolSelect }>;
+
 type SearchableTool = Pick<
   ToolMany,
-  | "categories"
   | "content"
   | "contentVi"
   | "description"
@@ -35,7 +70,12 @@ type SearchableTool = Pick<
   | "summaryVi"
   | "tagline"
   | "taglineVi"
->;
+> & {
+  categories: Pick<
+    Category,
+    "label" | "labelVi" | "name" | "nameVi" | "slug"
+  >[];
+};
 
 const normalizeSearchText = (value: string): string =>
   value
@@ -160,7 +200,7 @@ interface SearchModeMetadata {
   tools: SearchMode;
 }
 
-export interface SearchResults {
+export interface SearchResults<Tool = ToolMany> {
   categories: Awaited<ReturnType<typeof prisma.category.findMany>>;
   categoryMatches: CategoryVectorMatch[];
   elapsedMs: number;
@@ -168,7 +208,19 @@ export interface SearchResults {
   requestedMode: SearchMode;
   searchModes: SearchModeMetadata;
   tags: Awaited<ReturnType<typeof prisma.tag.findMany>>;
-  tools: ToolMany[];
+  tools: Tool[];
+}
+
+/** What the command palette receives: only the fields it shows. */
+export interface PaletteResults {
+  categories: Pick<
+    Category,
+    "id" | "label" | "labelVi" | "name" | "nameVi" | "slug"
+  >[];
+  elapsedMs: number;
+  searchModes: SearchModeMetadata;
+  tags: Pick<Tag, "id" | "name" | "nameVi" | "slug">[];
+  tools: PaletteTool[];
 }
 
 /**
@@ -194,21 +246,34 @@ export type ProgressiveSearchMessage =
   | { type: "complete"; data: SearchResults }
   | { type: "error"; error: string };
 
-interface EntitySearchOptions {
+type FindTools<Tool> = (
+  args: Pick<Prisma.ToolFindManyArgs, "orderBy" | "take" | "where">
+) => Promise<Tool[]>;
+
+interface EntitySearchOptions<Tool, RankedTool extends Tool & SearchableTool> {
   circuitBreaker: CircuitBreaker;
   filterPublished?: boolean;
+  /** Loads tools to list as they are, in keyword mode. */
+  findTools: FindTools<Tool>;
+  /** Loads tools to rank against the query, in semantic mode. */
+  findToolsToRank: FindTools<RankedTool>;
   requireToolQueryMatch?: boolean;
   scoreThreshold?: number;
   searchLimit: number;
 }
 
-const createSearchRunner = ({
+const findFullTools: FindTools<ToolMany> = (args) =>
+  prisma.tool.findMany({ ...args, select: toolManyPayload() });
+
+const createSearchRunner = <Tool, RankedTool extends Tool & SearchableTool>({
   circuitBreaker,
+  findTools,
+  findToolsToRank,
   searchLimit,
   filterPublished = false,
   requireToolQueryMatch = false,
   scoreThreshold = 0,
-}: EntitySearchOptions) => {
+}: EntitySearchOptions<Tool, RankedTool>) => {
   const publishedFilter = () =>
     filterPublished ? { publishedAt: { lte: new Date() } } : {};
 
@@ -216,7 +281,7 @@ const createSearchRunner = ({
     q: string,
     mode: SearchMode
   ): Promise<{
-    tools: ToolMany[];
+    tools: Tool[];
     matches: ToolVectorMatch[];
     usedMode: SearchMode;
   }> => {
@@ -224,7 +289,7 @@ const createSearchRunner = ({
     const publishedWhere = publishedFilter();
 
     if (mode === "keyword" || !trimmedQuery) {
-      const tools = await prisma.tool.findMany({
+      const tools = await findTools({
         where: {
           ...publishedWhere,
           OR: [
@@ -237,7 +302,6 @@ const createSearchRunner = ({
           ],
         },
         orderBy: { name: "asc" },
-        select: toolManyPayload(),
         take: searchLimit,
       });
       return { tools, matches: [], usedMode: "keyword" };
@@ -275,7 +339,7 @@ const createSearchRunner = ({
       }
     })();
 
-    const keywordPromise = prisma.tool.findMany({
+    const keywordPromise = findToolsToRank({
       where: {
         ...publishedWhere,
         OR: [
@@ -288,7 +352,6 @@ const createSearchRunner = ({
         ],
       },
       orderBy: { name: "asc" },
-      select: toolManyPayload(),
       take: searchLimit * 2, // Fetch more for merging
     });
 
@@ -301,9 +364,8 @@ const createSearchRunner = ({
     const qdrantIds = qdrantMatches.map((m) => m.payload.id);
     const qdrantToolsFromDb =
       qdrantIds.length > 0
-        ? await prisma.tool.findMany({
+        ? await findToolsToRank({
             where: { ...publishedWhere, id: { in: qdrantIds } },
-            select: toolManyPayload(),
           })
         : [];
 
@@ -489,36 +551,38 @@ const createSearchRunner = ({
 
 const adminSearchRunner = createSearchRunner({
   circuitBreaker: adminCircuitBreaker,
+  findTools: findFullTools,
+  findToolsToRank: findFullTools,
   searchLimit: SEARCH_LIMIT,
 });
 
 const publicSearchRunner = createSearchRunner({
   circuitBreaker: publicCircuitBreaker,
+  findTools: findFullTools,
+  findToolsToRank: findFullTools,
   searchLimit: SEARCH_LIMIT,
   filterPublished: true,
   requireToolQueryMatch: true,
   scoreThreshold: getSearchConfig("public").scoreThreshold,
 });
 
-const performSearch = async (
+const paletteSearchRunner = createSearchRunner({
+  circuitBreaker: publicCircuitBreaker,
+  findTools: (args) =>
+    prisma.tool.findMany({ ...args, select: paletteToolSelect }),
+  findToolsToRank: (args) =>
+    prisma.tool.findMany({ ...args, select: rankedPaletteToolSelect }),
+  searchLimit: SEARCH_LIMIT,
+  filterPublished: true,
+  requireToolQueryMatch: true,
+  scoreThreshold: getSearchConfig("public").scoreThreshold,
+});
+
+const performSearch = async <Tool, RankedTool extends Tool & SearchableTool>(
   q: string,
   mode: SearchMode,
-  runner: ReturnType<typeof createSearchRunner>,
-  options: { useSemanticCache?: boolean } = {}
-): Promise<SearchResults> => {
-  if (options.useSemanticCache && q.trim().length > 2) {
-    try {
-      const cached = await findCachedSearch(q);
-      if (cached) {
-        return cached as unknown as SearchResults;
-      }
-    } catch (error) {
-      if (isDev) {
-        console.error("Failed to check semantic cache:", error);
-      }
-    }
-  }
-
+  runner: ReturnType<typeof createSearchRunner<Tool, RankedTool>>
+): Promise<SearchResults<Tool>> => {
   const start = performance.now();
 
   const [toolsResult, categoriesResult, tags] = await Promise.all([
@@ -543,7 +607,7 @@ const performSearch = async (
     tags: "keyword",
   };
 
-  const results = {
+  return {
     tools: toolsResult.tools,
     categories: categoriesResult.categories,
     tags,
@@ -553,20 +617,6 @@ const performSearch = async (
     requestedMode: mode,
     elapsedMs: Math.round(performance.now() - start),
   };
-
-  if (options.useSemanticCache && q.trim().length > 2) {
-    // Cache the results asynchronously
-    storeCachedSearch({
-      question: q,
-      searchResults: results,
-    }).catch((err) => {
-      if (isDev) {
-        console.error("Failed to store search cache:", err);
-      }
-    });
-  }
-
-  return results;
 };
 
 export const searchItems = authedProcedure
@@ -591,23 +641,122 @@ export const searchItems = authedProcedure
     })
   );
 
+const toPaletteResults = ({
+  categories,
+  elapsedMs,
+  searchModes,
+  tags,
+  tools,
+}: SearchResults<PaletteTool>): PaletteResults => ({
+  tools: tools.map(
+    ({
+      id,
+      slug,
+      name,
+      nameVi,
+      tagline,
+      taglineVi,
+      websiteUrl,
+      faviconUrl,
+    }) => ({
+      id,
+      slug,
+      name,
+      nameVi,
+      tagline,
+      taglineVi,
+      websiteUrl,
+      faviconUrl,
+    })
+  ),
+  categories: categories.map(({ id, slug, name, nameVi, label, labelVi }) => ({
+    id,
+    slug,
+    name,
+    nameVi,
+    label,
+    labelVi,
+  })),
+  tags: tags.map(({ id, slug, name, nameVi }) => ({ id, slug, name, nameVi })),
+  searchModes,
+  elapsedMs,
+});
+
+/**
+ * Entries live for a week, so a cached tool may have been unpublished since:
+ * load the tools again and keep only the published ones.
+ */
+const findCachedPaletteResults = async (
+  q: string
+): Promise<PaletteResults | null> => {
+  const cached = (await findCachedSearch(q)) as PaletteResults | null;
+  if (!cached) {
+    return null;
+  }
+
+  const published = await prisma.tool.findMany({
+    where: {
+      id: { in: cached.tools.map(({ id }) => id) },
+      publishedAt: { lte: new Date() },
+    },
+    select: paletteToolSelect,
+  });
+  const publishedById = new Map(published.map((tool) => [tool.id, tool]));
+
+  return {
+    ...cached,
+    tools: cached.tools.flatMap(({ id }) => publishedById.get(id) ?? []),
+  };
+};
+
+const searchPalette = async (
+  q: string,
+  mode: SearchMode
+): Promise<PaletteResults> => {
+  const isCacheable = mode === "semantic" && q.length > 2;
+
+  if (isCacheable) {
+    try {
+      const cached = await findCachedPaletteResults(q);
+      if (cached) {
+        return cached;
+      }
+    } catch (error) {
+      if (isDev) {
+        console.error("Failed to check semantic cache:", error);
+      }
+    }
+  }
+
+  const results = toPaletteResults(
+    await performSearch(q, mode, paletteSearchRunner)
+  );
+
+  if (isCacheable) {
+    // Cache the results asynchronously
+    storeCachedSearch({
+      question: q,
+      searchResults: { ...results },
+    }).catch((err) => {
+      if (isDev) {
+        console.error("Failed to store search cache:", err);
+      }
+    });
+  }
+
+  return results;
+};
+
+/** Command palette search, served to the browser by /api/search/palette. */
 export const searchPaletteItems = createServerAction()
   .input(
     z.object({
-      q: z.string(),
-      mode: z.enum(["keyword", "semantic"]).optional().default("semantic"),
+      q: z.string().trim().min(2).max(MAX_SEARCH_QUERY_LENGTH),
+      mode: z.enum(["keyword", "semantic"]),
     })
   )
   .handler(async ({ input: { q, mode } }) =>
-    runWithEmbeddingCache(async () =>
-      performSearch(q, mode, publicSearchRunner, { useSemanticCache: true })
-    )
-  );
-
-export const keywordSearchPaletteItems = createServerAction()
-  .input(z.object({ q: z.string() }))
-  .handler(async ({ input: { q } }) =>
-    performSearch(q, "keyword", publicSearchRunner, { useSemanticCache: false })
+    runWithEmbeddingCache(() => searchPalette(q, mode))
   );
 
 /**
@@ -857,7 +1006,8 @@ const SUGGEST_CANDIDATES = 30;
 /**
  * Quick suggestions for the homepage search box, fetched on every keystroke:
  * a plain name/tagline match, so it is fast and needs no embedding. The full
- * (semantic) search runs only when the visitor submits.
+ * (semantic) search runs only when the visitor submits. Served to the browser
+ * by /api/search/suggestions.
  */
 export const suggestSearchItems = createServerAction()
   .input(z.object({ q: z.string().trim().min(2).max(100) }))

@@ -205,7 +205,8 @@ export const storeCachedAnswer = async (params: {
 };
 
 const SEARCH_CACHE_TTL_MS = 1000 * 60 * 60 * 24 * 7; // 1 week
-const SEARCH_CACHE_VERSION = 2;
+/** Bump when the shape of the stored results changes. */
+const SEARCH_CACHE_VERSION = 3;
 
 const redactCachedToolSubmitterFields = (
   searchResults: Record<string, unknown>
@@ -253,6 +254,11 @@ export const findCachedSearch = async (
     limit: 1,
     with_payload: true,
     score_threshold: minScore,
+    // An older entry for the same question scores the same and would hide this
+    // version's entry
+    filter: {
+      must: [{ key: "cacheVersion", match: { value: SEARCH_CACHE_VERSION } }],
+    },
   });
 
   if (!results.length) {
