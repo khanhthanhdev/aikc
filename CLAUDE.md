@@ -133,9 +133,9 @@ Reusable UI components built with Shadcn/Radix
   - `tools_hybrid` - Main tool search with text + metadata
   - `alternatives_hybrid` - Alternative tool suggestions
   - `categories_hybrid` - Category-based search
-  - `semantic_cache` - Caches AI responses for similar queries
+  - `semantic_cache` - Caches AI responses, reused only for the same question
 - Embedding model: `text-embedding-v4` (768 dimensions)
-- Semantic cache threshold: 0.92 similarity score
+- Search cache threshold: 0.92 similarity score, and the query must be the same
 
 #### Server Actions (zsa)
 All mutations use type-safe server actions:
@@ -150,7 +150,7 @@ export const someAction = createServerAction()
 
 #### AI Chat with Semantic Caching
 - `app/api/chat/route.ts` - Streaming AI responses
-- Semantic cache checks question similarity before LLM invocation
+- An opening question asked before (same language, role and tool page) is answered from the cache
 - Tool-specific context injection for relevant tools
 - YouTube video search integration
 

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  getChatCacheId,
   getFallbackVideoQuery,
   isToolOverviewQuestion,
   isTutorialQuestion,
@@ -109,4 +110,38 @@ test("fallback video query keeps the topic of a follow-up and the tool name", ()
     "Hướng dẫn dùng notion"
   );
   assert.equal(getFallbackVideoQuery(["x".repeat(500)]).length, 120);
+});
+
+test("a saved answer is shared only by the same question", () => {
+  const id = getChatCacheId("Translate English to Vietnamese");
+  assert.equal(getChatCacheId(" translate  english to vietnamese? "), id);
+  assert.notEqual(getChatCacheId("Translate Vietnamese to English"), id);
+
+  const vietnamese = "Công cụ miễn phí";
+  assert.equal(
+    getChatCacheId(vietnamese.normalize("NFD")),
+    getChatCacheId(vietnamese.normalize("NFC"))
+  );
+  assert.notEqual(
+    getChatCacheId("Cong cu mien phi"),
+    getChatCacheId(vietnamese)
+  );
+  assert.notEqual(
+    getChatCacheId("Is C# free?"),
+    getChatCacheId("Is C++ free?")
+  );
+});
+
+test("a saved answer stays with its role and tool page", () => {
+  const question = "How much does it cost?";
+  const ids = [
+    {},
+    { role: "student" },
+    { toolSlug: "canva" },
+    { toolSlug: "notion" },
+    { role: "student", toolSlug: "canva" },
+    { role: "faculty", toolSlug: "canva" },
+  ].map((audience) => getChatCacheId(question, audience));
+
+  assert.equal(new Set(ids).size, ids.length);
 });

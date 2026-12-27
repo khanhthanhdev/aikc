@@ -1,3 +1,4 @@
+import crypto from "node:crypto";
 import type { SemanticCacheToolResult } from "~/lib/semantic-cache";
 
 type RoleMessage = { role: string };
@@ -189,3 +190,35 @@ export const collectStepOutputs = (
     )
   ),
 });
+
+const TRAILING_MARKS = /[\s?!.…]+$/u;
+
+/** The same question typed again may differ in spacing, case, its end or how accents are encoded. */
+export const normalizeChatQuestion = (question: string): string =>
+  question
+    .normalize("NFC")
+    .toLowerCase()
+    .trim()
+    .replace(/\s+/g, " ")
+    .replace(TRAILING_MARKS, "");
+
+/**
+ * Id of the saved answer to a question. Only the same question for the same
+ * role and tool page shares one. Similarity cannot decide this: "translate
+ * English to Vietnamese" and "translate Vietnamese to English" score 0.99,
+ * above most rewordings.
+ */
+export const getChatCacheId = (
+  question: string,
+  { role, toolSlug }: { role?: string | null; toolSlug?: string | null } = {}
+): string =>
+  crypto
+    .createHash("md5")
+    .update(
+      JSON.stringify([
+        role ?? null,
+        toolSlug ?? null,
+        normalizeChatQuestion(question),
+      ])
+    )
+    .digest("hex");

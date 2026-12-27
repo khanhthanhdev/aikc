@@ -1,4 +1,5 @@
 import crypto from "node:crypto";
+import { getChatCacheId, normalizeChatQuestion } from "~/lib/chat-turn";
 import { createLogger } from "~/lib/logger";
 import type { ToolVectorMatch } from "~/lib/vector-store";
 import { generateEmbedding } from "~/services/embedding";
@@ -30,6 +31,7 @@ export interface SemanticCachePayload {
 export interface SemanticCacheEntry {
   id: string;
   payload: SemanticCachePayload;
+  /** Always 1; part of the public /api/rag response. */
   score: number;
 }
 
@@ -50,20 +52,10 @@ const normalizeQuestion = (question: string): string =>
 const extractMainContent = (answer: string | undefined): string =>
   (answer ?? "").split("---SUGGESTIONS---")[0]?.trim() ?? "";
 
-interface FindCachedAnswerOptions {
-  minScore?: number;
-  /** Only answers tailored to this role match; without one, only untailored answers do. */
-  role?: string;
-  /** Only answers for this tool page match; without one, only global answers do. */
-  toolSlug?: string;
-}
-
 /** Answers are kept for a week so edits to a tool (pricing, description) reach the chat. */
 export const CHAT_CACHE_TTL_MS = 1000 * 60 * 60 * 24 * 7;
 /** Bump to ignore every chat answer cached before a behaviour change. */
 export const CHAT_CACHE_VERSION = 3;
-// Several near neighbours are fetched so an expired top hit cannot hide a fresh one
-const CHAT_CACHE_CANDIDATES = 5;
 
 export const isChatCacheEntryFresh = (
   payload: Pick<SemanticCachePayload, "cacheVersion" | "createdAt">,
@@ -76,80 +68,38 @@ export const isChatCacheEntryFresh = (
   return Number.isFinite(createdAt) && now - createdAt <= CHAT_CACHE_TTL_MS;
 };
 
-/**
- * Exact-match conditions for a chat cache lookup. Role and tool page are
- * matched exactly rather than left to the similarity score: questions that
- * differ only in them ("How much does it cost?") embed almost identically.
- */
-export const buildChatCacheFilter = ({
-  role,
-  toolSlug,
-}: Pick<FindCachedAnswerOptions, "role" | "toolSlug">) => ({
-  must: [
-    { key: "cacheVersion", match: { value: CHAT_CACHE_VERSION } },
-    role
-      ? { key: "role", match: { value: role } }
-      : { is_empty: { key: "role" } },
-    toolSlug
-      ? { key: "toolSlug", match: { value: toolSlug } }
-      : { is_empty: { key: "toolSlug" } },
-  ],
-});
-
 export const findCachedAnswer = async (
   question: string,
-  {
-    minScore = QDRANT_SEMANTIC_CACHE_SCORE_THRESHOLD,
-    role,
-    toolSlug,
-  }: FindCachedAnswerOptions = {}
+  options: { role?: string; toolSlug?: string } = {}
 ): Promise<SemanticCacheEntry | null> => {
-  const normalizedQuestion = normalizeQuestion(question);
+  const normalizedQuestion = normalizeChatQuestion(question);
   if (!normalizedQuestion) {
     return null;
   }
 
   await ensureSemanticCacheCollection();
 
-  const vector = await generateEmbedding(normalizedQuestion, {
-    outputDimensionality: QDRANT_DENSE_VECTOR_SIZE,
-  });
-
-  const results = await qdrantClient.search(QDRANT_SEMANTIC_CACHE_COLLECTION, {
-    vector,
-    limit: CHAT_CACHE_CANDIDATES,
-    with_payload: true,
-    score_threshold: minScore,
-    filter: buildChatCacheFilter({ role, toolSlug }),
-  });
-
-  const now = Date.now();
-  for (const result of results) {
-    const payload = result.payload as SemanticCachePayload | undefined;
-    if (!(payload && isChatCacheEntryFresh(payload, now))) {
-      continue;
-    }
-
-    // An answer that is effectively empty (e.g. only suggestions) is a miss
-    const mainContent = extractMainContent(payload.answer);
-    const hasToolResults = (payload.toolResults?.length ?? 0) > 0;
-    if (!(mainContent || hasToolResults)) {
-      continue;
-    }
-
-    log.info(`Cache hit (score=${result.score?.toFixed(3) ?? "n/a"})`, {
-      question: normalizedQuestion,
-      toolSlug: payload.toolSlug ?? null,
-    });
-
-    return {
-      id: String(result.id ?? ""),
-      score: result.score ?? 0,
-      payload,
-    };
+  const [result] = await qdrantClient.retrieve(
+    QDRANT_SEMANTIC_CACHE_COLLECTION,
+    { ids: [getChatCacheId(question, options)], with_payload: true }
+  );
+  const payload = result?.payload as SemanticCachePayload | undefined;
+  if (!(payload && isChatCacheEntryFresh(payload))) {
+    return null;
   }
 
-  return null;
+  // An answer that is effectively empty (e.g. only suggestions) is a miss
+  const hasToolResults = (payload.toolResults?.length ?? 0) > 0;
+  if (!(extractMainContent(payload.answer) || hasToolResults)) {
+    return null;
+  }
+
+  log.info("Cache hit", {
+    question: normalizedQuestion,
+    toolSlug: payload.toolSlug ?? null,
+  });
+
+  return { id: String(result.id), score: 1, payload };
 };
 
 export const storeCachedAnswer = async (params: {
@@ -160,7 +110,7 @@ export const storeCachedAnswer = async (params: {
   toolSlug?: string | null;
   toolResults?: SemanticCacheToolResult[];
 }): Promise<void> => {
-  const normalizedQuestion = normalizeQuestion(params.question);
+  const normalizedQuestion = normalizeChatQuestion(params.question);
   const trimmedAnswer = params.answer.trim();
   const mainContent = extractMainContent(trimmedAnswer);
   if (
@@ -171,17 +121,13 @@ export const storeCachedAnswer = async (params: {
 
   await ensureSemanticCacheCollection();
 
-  const vector = await generateEmbedding(normalizedQuestion, {
-    outputDimensionality: QDRANT_DENSE_VECTOR_SIZE,
-  });
-
   try {
     await qdrantClient.upsert(QDRANT_SEMANTIC_CACHE_COLLECTION, {
       wait: false,
       points: [
         {
-          id: crypto.randomUUID(),
-          vector,
+          id: getChatCacheId(params.question, params),
+          vector: {}, // Entries are looked up by id, never by similarity
           payload: {
             normalizedQuestion,
             answer: trimmedAnswer,
