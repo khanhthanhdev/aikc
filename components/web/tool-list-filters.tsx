@@ -3,7 +3,7 @@
 import { LoaderIcon, SearchIcon } from "lucide-react";
 import { useLocale, useTranslations } from "next-intl";
 import { useQueryStates, type Values } from "nuqs";
-import { useEffect, useState, useTransition } from "react";
+import { useEffect, useRef, useState, useTransition } from "react";
 import { Stack } from "~/components/common/stack";
 import { Input } from "~/components/web/ui/input";
 import { Select } from "~/components/web/ui/select";
@@ -34,12 +34,19 @@ export const ToolListFilters = ({
   });
   const [inputValue, setInputValue] = useState(filters.q || "");
   const q = useDebounce(inputValue, 300);
+  const lastQ = useRef(q);
 
   const updateFilters = (values: Partial<Values<typeof searchParams>>) => {
     setFilters({ ...values, page: null });
   };
 
   useEffect(() => {
+    // Next keeps a page you leave hidden and runs its effects again when you
+    // return. Only a changed search may reach the URL, not the remembered one
+    if (q === lastQ.current) {
+      return;
+    }
+    lastQ.current = q;
     setFilters((prev) => ({
       ...prev,
       q: q || null,
