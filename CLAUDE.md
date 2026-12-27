@@ -71,6 +71,7 @@ bun run roles:assign              # AI-assign audience roles + sample questions 
   - `api/chat/` - AI chat API with semantic caching
   - `api/inngest/` - Inngest webhook endpoint
   - `api/rag/` - RAG (Retrieval-Augmented Generation) endpoints
+  - `api/search/` - Homepage suggestions and command palette search
 
 #### Server Logic (`server/`)
 Domain-specific server actions and data loaders organized by entity:

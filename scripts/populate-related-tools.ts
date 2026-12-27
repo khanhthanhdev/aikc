@@ -12,7 +12,7 @@
  *   bun run scripts/populate-related-tools.ts --tool=slug  # Process a single tool by slug
  */
 
-import { updateToolRelatedTools } from "~/lib/related-tools";
+import { updateToolRelatedToolsBatch } from "~/lib/related-tools";
 import { prisma } from "~/services/prisma";
 import { ensureHybridCollection } from "~/services/qdrant";
 
@@ -24,8 +24,7 @@ const SINGLE_TOOL = process.argv
   ?.split("=")[1];
 
 // Processing configuration
-const BATCH_SIZE = 5; // Process tools in parallel batches
-const DELAY_BETWEEN_BATCHES_MS = 100; // Small delay to avoid overwhelming Qdrant
+const BATCH_SIZE = 100; // Tools per Qdrant request and database write
 
 interface ProcessingResult {
   failed: string[];
@@ -34,30 +33,53 @@ interface ProcessingResult {
   total: number;
 }
 
-async function processToolRelatedTools(
-  toolId: string,
-  toolSlug: string,
-  hasExisting: boolean
-): Promise<"processed" | "skipped" | "failed"> {
-  // Skip if tool already has related tools and we're not forcing
-  if (hasExisting && !FORCE) {
-    return "skipped";
+type ProcessingStatus = "processed" | "skipped" | "failed";
+
+interface ToolToProcess {
+  id: string;
+  relatedTools: string[];
+  slug: string;
+}
+
+/** Returns one status per tool, in the same order */
+async function processToolBatch(
+  tools: ToolToProcess[]
+): Promise<ProcessingStatus[]> {
+  // Skip tools that already have related tools unless we're forcing
+  const isPending = (tool: ToolToProcess) =>
+    FORCE || tool.relatedTools.length === 0;
+  const pendingIds = tools.filter(isPending).map((tool) => tool.id);
+
+  let updated = new Map<string, string[]>();
+  let failure = "Tool no longer exists";
+
+  if (pendingIds.length > 0 && !DRY_RUN) {
+    try {
+      updated = await updateToolRelatedToolsBatch(pendingIds);
+    } catch (error) {
+      failure = error instanceof Error ? error.message : String(error);
+    }
   }
 
-  if (DRY_RUN) {
-    console.log(`   [DRY-RUN] Would update related tools for: ${toolSlug}`);
-    return "processed";
-  }
+  return tools.map((tool) => {
+    if (!isPending(tool)) {
+      return "skipped";
+    }
 
-  try {
-    const relatedToolIds = await updateToolRelatedTools(toolId);
-    console.log(`   ✅ ${toolSlug}: ${relatedToolIds.length} related tools`);
+    if (DRY_RUN) {
+      console.log(`   [DRY-RUN] Would update related tools for: ${tool.slug}`);
+      return "processed";
+    }
+
+    const relatedToolIds = updated.get(tool.id);
+    if (!relatedToolIds) {
+      console.log(`   ❌ ${tool.slug}: ${failure}`);
+      return "failed";
+    }
+
+    console.log(`   ✅ ${tool.slug}: ${relatedToolIds.length} related tools`);
     return "processed";
-  } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
-    console.log(`   ❌ ${toolSlug}: ${message}`);
-    return "failed";
-  }
+  });
 }
 
 async function processSingleTool(slug: string): Promise<void> {
@@ -89,11 +111,7 @@ async function processSingleTool(slug: string): Promise<void> {
     );
   }
 
-  const result = await processToolRelatedTools(
-    tool.id,
-    tool.slug,
-    tool.relatedTools.length > 0
-  );
+  const [result] = await processToolBatch([tool]);
 
   if (result === "processed") {
     // Fetch and display the updated related tools
@@ -169,28 +187,13 @@ async function processAllTools(): Promise<ProcessingResult> {
   for (let i = 0; i < tools.length; i += BATCH_SIZE) {
     const batch = tools.slice(i, i + BATCH_SIZE);
 
-    const batchResults = await Promise.all(
-      batch.map(async (tool) => {
-        const status = await processToolRelatedTools(
-          tool.id,
-          tool.slug,
-          tool.relatedTools.length > 0
-        );
-        return { toolSlug: tool.slug, status };
-      })
-    );
+    const statuses = await processToolBatch(batch);
 
-    for (const { toolSlug, status } of batchResults) {
-      switch (status) {
-        case "processed":
-          result.processed++;
-          break;
-        case "skipped":
-          result.skipped++;
-          break;
-        case "failed":
-          result.failed.push(toolSlug);
-          break;
+    for (const [index, status] of statuses.entries()) {
+      if (status === "failed") {
+        result.failed.push(batch[index].slug);
+      } else {
+        result[status]++;
       }
     }
 
@@ -203,13 +206,6 @@ async function processAllTools(): Promise<ProcessingResult> {
     process.stdout.write(
       `\r   [${bar}] ${percent}% (${progress}/${tools.length})`
     );
-
-    // Small delay between batches
-    if (i + BATCH_SIZE < tools.length) {
-      await new Promise((resolve) =>
-        setTimeout(resolve, DELAY_BETWEEN_BATCHES_MS)
-      );
-    }
   }
 
   const duration = ((Date.now() - startTime) / 1000).toFixed(1);

@@ -79,6 +79,7 @@ const nextConfig: NextConfig = {
   cacheComponents: true,
   output: "standalone",
   poweredByHeader: false,
+  cacheHandler: require.resolve("./lib/isr-cache-handler.cjs"),
   // Type checking and linting are run separately (CI / pre-commit). Skipping
   // them in `next build` cuts ~1 GB of peak memory, which is what gets the
   // build worker SIGKILL'd on small VPS hosts.
