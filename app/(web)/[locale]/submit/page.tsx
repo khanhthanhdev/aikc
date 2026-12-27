@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-import { getTranslations } from "next-intl/server";
+import { getTranslations, setRequestLocale } from "next-intl/server";
 import { cache } from "react";
 import { SubmitForm } from "~/app/(web)/[locale]/submit/form";
 import { Intro, IntroDescription, IntroTitle } from "~/components/web/ui/intro";
@@ -36,6 +36,7 @@ export async function generateMetadata({
 
 export default async function SubmitPage({ params }: PageProps) {
   const { locale } = await params;
+  setRequestLocale(locale);
   const t = await getTranslations({ locale, namespace: "Submit" });
   const tMeta = await getTranslations({ locale, namespace: "Metadata" });
 

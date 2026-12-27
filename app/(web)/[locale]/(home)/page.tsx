@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-import { getTranslations } from "next-intl/server";
+import { getTranslations, setRequestLocale } from "next-intl/server";
 import type { SearchParams } from "nuqs/server";
 import { Suspense } from "react";
 import { CountBadge } from "~/app/(web)/[locale]/(home)/count-badge";
@@ -36,6 +36,7 @@ export async function generateMetadata({
 
 export default async function Home({ params, searchParams }: PageProps) {
   const { locale } = await params;
+  setRequestLocale(locale);
   const t = await getTranslations({ locale, namespace: "Home" });
 
   return (
