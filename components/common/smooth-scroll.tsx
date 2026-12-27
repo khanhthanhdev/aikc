@@ -5,10 +5,11 @@ import { useEffect } from "react";
 
 export function SmoothScroll() {
   useEffect(() => {
-    let rafId: number | null = null;
-    let isDestroyed = false;
-
     const lenis = new Lenis({
+      // Lenis runs its own frame loop and stops it while nothing animates
+      autoRaf: true,
+      // Keep the wheel glide the same for everyone, as before Lenis 1.3.26
+      respectReducedMotion: false,
       duration: 1.2,
       easing: (t) => Math.min(1, 1.001 - 2 ** (-10 * t)),
       orientation: "vertical",
@@ -29,16 +30,6 @@ export function SmoothScroll() {
         return false;
       },
     });
-
-    function raf(time: number) {
-      if (isDestroyed) {
-        return;
-      }
-      lenis.raf(time);
-      rafId = requestAnimationFrame(raf);
-    }
-
-    rafId = requestAnimationFrame(raf);
 
     // Monitor for modal/dialog open state using MutationObserver.
     // Dialogs can opt out of page scroll locking with data-allow-background-scroll="true".
@@ -68,10 +59,6 @@ export function SmoothScroll() {
     checkForOpenModals();
 
     return () => {
-      isDestroyed = true;
-      if (rafId !== null) {
-        cancelAnimationFrame(rafId);
-      }
       observer.disconnect();
       lenis.destroy();
     };
