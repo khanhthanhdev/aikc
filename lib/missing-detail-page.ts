@@ -2,8 +2,10 @@
 import { prisma } from "~/services/prisma";
 import { isValidSlug } from "~/utils/slug";
 
-// Same path for both locales (see i18n/routing.ts)
-const DETAIL_PAGE = /^\/(en|vi)\/(tools|categories|tags)\/([^/]+)\/?$/;
+// Same path for both locales (see i18n/routing.ts). The preview images of the
+// category and tag lists sit where a slug would be.
+const DETAIL_PAGE =
+  /^\/(en|vi)\/(tools|categories|tags)\/(?!opengraph-image-)([^/]+)\/?$/;
 
 const FOUND_TTL_MS = 5 * 60 * 1000;
 // Short, so a freshly published tool stops 404ing quickly

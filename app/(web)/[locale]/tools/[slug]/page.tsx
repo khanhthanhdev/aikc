@@ -119,6 +119,7 @@ export const generateMetadata = async ({
   const title = `${name}${tagline ? `: ${tagline}` : ""}`;
 
   return parseMetadata({
+    hasPreviewImage: true,
     title,
     description,
     alternates: buildAlternates(locale, url),

@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
+import { ImageResponse } from "next/og";
 import { NextRequest } from "next/server";
-import middleware from "~/proxy";
+import { createElement } from "react";
+import middleware, { config as middlewareConfig } from "~/proxy";
 import { GET, POST } from "~/app/api/[...path]/route";
 import {
   type ApiErrorCode,
@@ -24,6 +26,7 @@ import {
   buildOrganizationSchema,
   buildWebSiteSchema,
 } from "~/lib/json-ld";
+import { loadLocalFont } from "~/lib/og-fonts";
 import { parseMetadata } from "~/utils/metadata";
 import { buildAlternates } from "~/utils/seo";
 
@@ -315,4 +318,25 @@ test("developer portal exposes a quickstart and interactive RAG sandbox", async 
   assert.match(sandbox, /fetch\("\/api\/rag"/);
   assert.match(sandbox, /method: "POST"/);
   assert.match(sandbox, /aria-live="polite"/);
+});
+
+test("shared links have a preview image that loads", async () => {
+  // Pages without their own image link the static one, so the proxy must not
+  // redirect it to a locale
+  const [matcher] = middlewareConfig.matcher;
+  assert.doesNotMatch("/opengraph.png", new RegExp(`^${matcher}$`));
+
+  // Next uses a page's opengraph-image file only when no image is set
+  const metadata = parseMetadata({ hasPreviewImage: true });
+  assert.ok(!Object.hasOwn(metadata.openGraph ?? {}, "images"));
+  assert.ok(!Object.hasOwn(metadata.twitter ?? {}, "images"));
+
+  // A font the renderer cannot read gives a 200 with an empty body
+  const image = new ImageResponse(
+    createElement("div", { style: { display: "flex" } }, "Về chúng tôi"),
+    {
+      fonts: [{ name: "Geist", data: await loadLocalFont("GeistSans", 400) }],
+    }
+  );
+  assert.ok((await image.arrayBuffer()).byteLength > 0);
 });

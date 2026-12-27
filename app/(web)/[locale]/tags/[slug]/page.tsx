@@ -77,12 +77,13 @@ export const generateMetadata = async ({
     notFound();
   }
 
-  return parseMetadata(
-    await getMetadata(tag, locale, {
+  return parseMetadata({
+    hasPreviewImage: true,
+    ...(await getMetadata(tag, locale, {
       alternates: buildAlternates(locale, url),
       openGraph: { url: buildLocalizedUrl(locale, url) },
-    })
-  );
+    })),
+  });
 };
 
 export default async function TagPage({ params, searchParams }: PageProps) {

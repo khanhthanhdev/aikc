@@ -27,6 +27,7 @@ export async function generateMetadata({
   const t = await getTranslations({ locale, namespace: "Home" });
 
   return parseMetadata({
+    hasPreviewImage: true,
     title: t("title"),
     description: t("description"),
     alternates: buildAlternates(locale, "/"),
