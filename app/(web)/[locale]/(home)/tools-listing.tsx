@@ -30,11 +30,19 @@ const getToolsListingData = async (
   cacheLife("max");
   cacheTag("tools", "categories", "ads");
 
-  return await Promise.all([
+  const data = await Promise.all([
     searchToolsFromParsedParams(searchParams, { where }),
     findCategories({}),
     findAds({ where: { type: "Tools" } }),
   ]);
+
+  // Without Qdrant the results are incomplete: keep them only for the outage.
+  // The shortest cacheLife() of the call wins.
+  if (data[0].metadata.errors?.length) {
+    cacheLife("seconds");
+  }
+
+  return data;
 };
 
 export const ToolsListing = async ({
