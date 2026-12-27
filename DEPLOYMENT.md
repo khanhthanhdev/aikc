@@ -134,7 +134,6 @@ git push origin main
 
 ```bash
 ssh root@103.130.219.88
-# Password: eqM21q+!r_X8Tv+2
 ```
 
 ---
